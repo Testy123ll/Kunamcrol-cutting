@@ -68,6 +68,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         p_boards: item.boards,
         p_plan_json: item.planJson,
         p_client_offline_id: item.clientOfflineId,
+        p_edge_tape_mm: item.edgeTapeMm ?? 0,
+        p_grain_direction: item.grainDirection ?? "none",
+        p_edge_banding_note: item.edgeBandingNote ?? "",
       });
 
       if (error || !data?.job_id) {

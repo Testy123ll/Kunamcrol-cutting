@@ -61,8 +61,17 @@ export function CuttingSheetDocument({
           <div>
             Saw cut: {formatFromMm(job.kerf_mm, job.unit)} {job.unit}
             {(job.edge_tape_mm ?? 0) > 0
-              ? ` • Edge tape space: ${formatFromMm(job.edge_tape_mm ?? 0, job.unit)} ${job.unit}`
+              ? ` • Edge banding space: ${formatFromMm(job.edge_tape_mm ?? 0, job.unit)} ${job.unit}`
               : ""}
+            {job.edge_banding_note ? ` • Banding: ${job.edge_banding_note}` : ""}
+          </div>
+          <div>
+            Grain direction:{" "}
+            {job.grain_direction === "along_length"
+              ? "Along Length (Locked)"
+              : job.grain_direction === "along_width"
+                ? "Along Width (Locked)"
+                : "No grain (Pieces may rotate 90°)"}
           </div>
         </div>
       </div>
@@ -128,6 +137,8 @@ export function CuttingSheetDocument({
               pieces={b.placements}
               cuts={b.cuts}
               leftovers={b.leftovers}
+              pieceSpecs={job.pieces}
+              grainDirection={job.grain_direction ?? "none"}
             />
 
             <div>

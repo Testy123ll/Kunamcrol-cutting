@@ -18,7 +18,10 @@ export interface OfflineCuttingJobRecord {
   boardLengthMm: number;
   boardWidthMm: number;
   kerfMm: number;
+  edgeTapeMm?: number;
   trimMm: number;
+  grainDirection?: "none" | "along_length" | "along_width";
+  edgeBandingNote?: string;
   boardsSupplied: number | null;
   boardsNeeded: number;
   totalPieces: number;
@@ -36,6 +39,7 @@ export interface OfflineCuttingJobRecord {
     tape_bottom?: boolean;
     tape_left?: boolean;
     tape_right?: boolean;
+    grain_direction?: "none" | "along_length" | "along_width";
   }>;
   boards: PlannedBoard[];
   planJson: Record<string, unknown>;

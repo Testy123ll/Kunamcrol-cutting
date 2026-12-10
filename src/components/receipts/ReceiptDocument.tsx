@@ -55,6 +55,15 @@ export function ReceiptDocument({
           Board: {job.board_name} — {job.board_colour}
           {job.thickness ? ` (${job.thickness})` : ""}
         </div>
+        {job.edge_banding_note ? (
+          <div>Edge Banding: {job.edge_banding_note}</div>
+        ) : null}
+        {job.grain_direction && job.grain_direction !== "none" ? (
+          <div>
+            Grain:{" "}
+            {job.grain_direction === "along_length" ? "Along Length" : "Along Width"}
+          </div>
+        ) : null}
         <div>Staff: {job.created_by_name}</div>
       </div>
 

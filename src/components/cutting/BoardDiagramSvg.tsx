@@ -2,6 +2,13 @@ import { formatFromMm, pieceIndexToLetter } from "@/lib/format";
 import type { CutLine, PlacedPiece, Rect } from "@/lib/planner";
 import type { UnitType } from "@/types/database";
 
+interface PieceTapeSpec {
+  tape_top?: boolean;
+  tape_bottom?: boolean;
+  tape_left?: boolean;
+  tape_right?: boolean;
+}
+
 interface BoardDiagramSvgProps {
   boardIndex: number;
   boardL: number;
@@ -12,6 +19,8 @@ interface BoardDiagramSvgProps {
   pieces: PlacedPiece[];
   cuts: CutLine[];
   leftovers: Rect[];
+  pieceSpecs?: PieceTapeSpec[];
+  grainDirection?: "none" | "along_length" | "along_width";
 }
 
 export function pieceHue(i: number): string {
@@ -28,6 +37,8 @@ export function BoardDiagramSvg({
   pieces,
   cuts,
   leftovers,
+  pieceSpecs,
+  grainDirection = "none",
 }: BoardDiagramSvgProps) {
   const UL = Math.max(boardL - 2 * trim, 1);
   const UW = Math.max(boardW - 2 * trim, 1);
@@ -113,6 +124,8 @@ export function BoardDiagramSvg({
           const lbl = `${formatFromMm(p.w, unit)}×${formatFromMm(p.h, unit)}`;
           const fs = Math.min((p.w * 0.9) / (lbl.length * 0.58), p.h * 0.4, fs0);
           const letter = pieceIndexToLetter(p.row);
+          const spec = pieceSpecs?.[p.row];
+          const bandW = Math.max(boardL / 280, 4);
           return (
             <g key={`p-${idx}`}>
               <rect
@@ -124,6 +137,18 @@ export function BoardDiagramSvg({
                 stroke="#1f2430"
                 strokeWidth={boardL / 700}
               />
+              {spec?.tape_top ? (
+                <line x1={x} y1={y + bandW / 2} x2={x + p.w} y2={y + bandW / 2} stroke="#0F62FE" strokeWidth={bandW} />
+              ) : null}
+              {spec?.tape_bottom ? (
+                <line x1={x} y1={y + p.h - bandW / 2} x2={x + p.w} y2={y + p.h - bandW / 2} stroke="#0F62FE" strokeWidth={bandW} />
+              ) : null}
+              {spec?.tape_left ? (
+                <line x1={x + bandW / 2} y1={y} x2={x + bandW / 2} y2={y + p.h} stroke="#0F62FE" strokeWidth={bandW} />
+              ) : null}
+              {spec?.tape_right ? (
+                <line x1={x + p.w - bandW / 2} y1={y} x2={x + p.w - bandW / 2} y2={y + p.h} stroke="#0F62FE" strokeWidth={bandW} />
+              ) : null}
               {fs >= boardL / 105 ? (
                 <>
                   <text
@@ -223,6 +248,7 @@ export function BoardDiagramSvg({
 
         <text x={boardL / 2} y={-m * 0.3} fontSize={m * 0.55} textAnchor="middle" fill="#1f2430">
           {formatFromMm(boardL, unit)} {unit}
+          {grainDirection === "along_length" ? " → Grain" : ""}
         </text>
         <text
           transform={`translate(${-m * 0.3},${boardW / 2}) rotate(-90)`}
@@ -231,6 +257,7 @@ export function BoardDiagramSvg({
           fill="#1f2430"
         >
           {formatFromMm(boardW, unit)} {unit}
+          {grainDirection === "along_width" ? " → Grain" : ""}
         </text>
       </svg>
     </div>

@@ -132,4 +132,27 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
     expect(taped.length).toBe(2);
     expect(untaped.length).toBe(2);
   });
+
+  it("enforces grain direction when locked along_length or along_width", () => {
+    // 500 x 2000 cannot fit along_length on 2440 x 1220 because 2000 > 1220
+    const blocked = plan({
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces: [{ l: 500, w: 2000, qty: 1, grain: "along_length" }],
+    });
+    expect(blocked.ok).toBe(false);
+
+    // Same piece with grain: "along_width" rotates 90 deg (2000 x 500) and fits
+    const allowed = plan({
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces: [{ l: 500, w: 2000, qty: 1, grain: "along_width" }],
+    });
+    expect(allowed.ok).toBe(true);
+    if (!allowed.ok) return;
+    expect(allowed.boards[0].pieces[0].w).toBe(2000);
+    expect(allowed.boards[0].pieces[0].h).toBe(500);
+  });
 });

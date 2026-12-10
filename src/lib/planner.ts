@@ -1,10 +1,13 @@
 // Guillotine (edge-to-edge) cutting planner ported from docs/reference/cutting-planner-prototype.html.
 // All sizes are whole millimetres. Behaviour is preserved verbatim.
 
+export type GrainDirection = "none" | "along_length" | "along_width";
+
 export interface PlannerPieceInput {
   l: number;
   w: number;
   qty: number;
+  grain?: GrainDirection;
 }
 
 export interface PlannerOptions {
@@ -63,6 +66,9 @@ interface InternalItem {
   n: number;
   l: number;
   w: number;
+  origL: number;
+  origW: number;
+  grain: GrainDirection;
 }
 
 interface InternalBoard {
@@ -107,8 +113,8 @@ function place(
   split: SplitRule
 ) {
   const r = board.free.splice(ri, 1)[0];
-  const pw = o ? it.w : it.l;
-  const ph = o ? it.l : it.w;
+  const pw = it.grain === "none" ? (o ? it.w : it.l) : o ? it.origW : it.origL;
+  const ph = it.grain === "none" ? (o ? it.l : it.w) : o ? it.origL : it.origW;
   board.pieces.push({ x: r.x, y: r.y, w: pw, h: ph, row: it.row });
   const rw = r.w - pw;
   const rh = r.h - ph;
@@ -152,10 +158,12 @@ function pack(
   const boards: InternalBoard[] = [];
   const best1 = (r: Rect, it: InternalItem) => {
     let bo: { o: number; s: [number, number] } | null = null;
-    for (let o = 0; o < 2; o++) {
-      if (o && it.l === it.w) continue;
-      const pw = o ? it.w : it.l;
-      const ph = o ? it.l : it.w;
+    const orientations =
+      it.grain === "along_length" ? [0] : it.grain === "along_width" ? [1] : [0, 1];
+    for (const o of orientations) {
+      if (it.grain === "none" && o && it.l === it.w) continue;
+      const pw = it.grain === "none" ? (o ? it.w : it.l) : o ? it.origW : it.origL;
+      const ph = it.grain === "none" ? (o ? it.l : it.w) : o ? it.origL : it.origW;
       if (pw > r.w || ph > r.h) continue;
       const s = score(fit, r, pw, ph);
       if (!bo || less(s, bo.s)) bo = { o, s };
@@ -218,8 +226,15 @@ export function plan(opts: PlannerOptions): PlanResult {
       return;
     }
     total += p.qty;
-    if (!errors.length && !((p.l <= UL && p.w <= UW) || (p.w <= UL && p.l <= UW))) {
-      errors.push(`Piece ${i + 1} (${p.l} × ${p.w} mm) is larger than the board.`);
+    const grain = p.grain ?? "none";
+    if (!errors.length) {
+      if (grain === "along_length" && !(p.l <= UL && p.w <= UW)) {
+        errors.push(`Piece ${i + 1} (${p.l} × ${p.w} mm) cannot fit along board length with grain locked.`);
+      } else if (grain === "along_width" && !(p.w <= UL && p.l <= UW)) {
+        errors.push(`Piece ${i + 1} (${p.l} × ${p.w} mm) cannot fit along board width with grain locked.`);
+      } else if (grain === "none" && !((p.l <= UL && p.w <= UW) || (p.w <= UL && p.l <= UW))) {
+        errors.push(`Piece ${i + 1} (${p.l} × ${p.w} mm) is larger than the board.`);
+      }
     }
   });
   if (total > MAX_PIECES) errors.push(`Too many pieces (the limit is ${MAX_PIECES}).`);
@@ -227,8 +242,17 @@ export function plan(opts: PlannerOptions): PlanResult {
 
   const items: InternalItem[] = [];
   pieces.forEach((p, row) => {
+    const grain = p.grain ?? "none";
     for (let n = 0; n < p.qty; n++) {
-      items.push({ row, n, l: Math.max(p.l, p.w), w: Math.min(p.l, p.w) });
+      items.push({
+        row,
+        n,
+        l: Math.max(p.l, p.w),
+        w: Math.min(p.l, p.w),
+        origL: p.l,
+        origW: p.w,
+        grain,
+      });
     }
   });
 

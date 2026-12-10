@@ -14,7 +14,7 @@ import {
   UNIT_FACTORS,
 } from "@/lib/format";
 import { calculateJobTotals } from "@/lib/moneyRules";
-import { plan, type PlanResult } from "@/lib/planner";
+import { plan, type GrainDirection, type PlanResult } from "@/lib/planner";
 import type { BoardSource, Customer, UnitType } from "@/types/database";
 import { BoardDiagramSvg, pieceHue } from "@/components/cutting/BoardDiagramSvg";
 import { Button } from "@/components/ui/Button";
@@ -33,6 +33,7 @@ interface PieceRowForm {
   tapeBottom: boolean;
   tapeLeft: boolean;
   tapeRight: boolean;
+  grain: "follow" | GrainDirection;
 }
 
 export function NewJobPage() {
@@ -58,6 +59,8 @@ export function NewJobPage() {
   const [kerf, setKerf] = useState(String(settings.saw_cut_mm));
   const [edgeTape, setEdgeTape] = useState(String(settings.edge_tape_mm ?? 0));
   const [trim, setTrim] = useState(String(settings.edge_trim_mm));
+  const [grainDirection, setGrainDirection] = useState<GrainDirection>("none");
+  const [edgeBandingNote, setEdgeBandingNote] = useState("");
   const [boardsSupplied, setBoardsSupplied] = useState("1");
 
   const [rows, setRows] = useState<PieceRowForm[]>([
@@ -72,6 +75,7 @@ export function NewJobPage() {
       tapeBottom: false,
       tapeLeft: false,
       tapeRight: false,
+      grain: "follow",
     },
     {
       id: crypto.randomUUID(),
@@ -84,6 +88,7 @@ export function NewJobPage() {
       tapeBottom: false,
       tapeLeft: false,
       tapeRight: false,
+      grain: "follow",
     },
   ]);
 
@@ -168,6 +173,7 @@ export function NewJobPage() {
           l: toWholeMm(parseFloat(r.length), unit) + extraL,
           w: toWholeMm(parseFloat(r.width), unit) + extraW,
           qty: Number(r.qty),
+          grain: r.grain === "follow" ? grainDirection : r.grain,
         };
       }),
     });
@@ -212,6 +218,8 @@ export function NewJobPage() {
     }
 
     setSaving(true);
+    const sawKerfMm = kerf.trim() === "" ? 3 : toWholeMm(parseFloat(kerf), unit);
+    const tapeSpaceMm = edgeTape.trim() === "" ? 0 : toWholeMm(parseFloat(edgeTape), unit);
     if (!online) {
       const clientOfflineId = crypto.randomUUID();
       const tempRef = generateTempOfflineRef(clientOfflineId);
@@ -230,8 +238,11 @@ export function NewJobPage() {
         unit,
         boardLengthMm: res.boardL,
         boardWidthMm: res.boardW,
-        kerfMm: res.kerf,
+        kerfMm: sawKerfMm,
+        edgeTapeMm: Math.max(0, tapeSpaceMm),
         trimMm: res.trim,
+        grainDirection,
+        edgeBandingNote: edgeBandingNote.trim(),
         boardsSupplied:
           boardSource === "own" ? Math.max(0, parseInt(boardsSupplied || "0", 10)) : null,
         boardsNeeded: res.boardsNeeded,
@@ -250,6 +261,7 @@ export function NewJobPage() {
           tape_bottom: r.tapeBottom,
           tape_left: r.tapeLeft,
           tape_right: r.tapeRight,
+          grain_direction: r.grain === "follow" ? grainDirection : r.grain,
         })),
         boards: res.boards,
         planJson: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
@@ -261,8 +273,6 @@ export function NewJobPage() {
       return;
     }
 
-    const sawKerfMm = kerf.trim() === "" ? 3 : toWholeMm(parseFloat(kerf), unit);
-    const tapeSpaceMm = edgeTape.trim() === "" ? 0 : toWholeMm(parseFloat(edgeTape), unit);
     const { data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
       p_customer_id: customerId,
       p_board_name: boardName.trim(),
@@ -292,9 +302,12 @@ export function NewJobPage() {
         tape_bottom: r.tapeBottom,
         tape_left: r.tapeLeft,
         tape_right: r.tapeRight,
+        grain_direction: r.grain === "follow" ? grainDirection : r.grain,
       })),
       p_boards: res.boards,
       p_plan_json: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+      p_grain_direction: grainDirection,
+      p_edge_banding_note: edgeBandingNote.trim(),
     });
     setSaving(false);
 
@@ -392,9 +405,29 @@ export function NewJobPage() {
               <Input label={`Board Length (${unit})`} type="number" step="any" value={boardL} onChange={(e) => setBoardL(e.target.value)} />
               <Input label={`Board Width (${unit})`} type="number" step="any" value={boardW} onChange={(e) => setBoardW(e.target.value)} />
               <Input label={`Saw Cut (${unit})`} type="number" step="any" value={kerf} onChange={(e) => setKerf(e.target.value)} />
-              <Input label={`Edge Tape Space (${unit})`} type="number" step="any" min="0" value={edgeTape} onChange={(e) => setEdgeTape(e.target.value)} />
+              <Input label={`Edge Banding Space (${unit})`} type="number" step="any" min="0" value={edgeTape} onChange={(e) => setEdgeTape(e.target.value)} />
               <Input label={`Edge Trim (${unit})`} type="number" step="any" value={trim} onChange={(e) => setTrim(e.target.value)} />
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-[#5A6475]">Grain Direction</label>
+                <select
+                  aria-label="Grain Direction"
+                  value={grainDirection}
+                  onChange={(e) => setGrainDirection(e.target.value as GrainDirection)}
+                  className="min-h-12 rounded-lg border border-[#DFE3EA] bg-white px-3 text-sm"
+                >
+                  <option value="none">No grain (Rotate 90°)</option>
+                  <option value="along_length">Along Length (Locked)</option>
+                  <option value="along_width">Along Width (Locked)</option>
+                </select>
+              </div>
             </div>
+
+            <Input
+              label="Edge Banding Type / Colour (Optional)"
+              placeholder="e.g. 2mm PVC White"
+              value={edgeBandingNote}
+              onChange={(e) => setEdgeBandingNote(e.target.value)}
+            />
 
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
@@ -464,7 +497,7 @@ export function NewJobPage() {
                     <Input label="Price Each (₦)" type="number" min="0" value={r.priceNaira} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, priceNaira: e.target.value } : x)))} />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                    <span className="font-medium text-[#5A6475]">Edge Tape Sides:</span>
+                    <span className="font-medium text-[#5A6475]">Edge Banding:</span>
                     {(
                       [
                         ["tapeTop", "Top"],
@@ -492,6 +525,36 @@ export function NewJobPage() {
                     ))}
                     <button
                       type="button"
+                      onClick={() =>
+                        setRows((p) =>
+                          p.map((x) =>
+                            x.id === r.id
+                              ? { ...x, tapeTop: true, tapeBottom: true, tapeLeft: false, tapeRight: false }
+                              : x
+                          )
+                        )
+                      }
+                      className="rounded-md border border-[#DFE3EA] bg-white px-2 py-1 font-medium text-[#5A6475] hover:text-[#0F62FE] cursor-pointer"
+                    >
+                      Length (T+B)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRows((p) =>
+                          p.map((x) =>
+                            x.id === r.id
+                              ? { ...x, tapeTop: false, tapeBottom: false, tapeLeft: true, tapeRight: true }
+                              : x
+                          )
+                        )
+                      }
+                      className="rounded-md border border-[#DFE3EA] bg-white px-2 py-1 font-medium text-[#5A6475] hover:text-[#0F62FE] cursor-pointer"
+                    >
+                      Width (L+R)
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         const allOn = r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight;
                         setRows((p) =>
@@ -510,8 +573,30 @@ export function NewJobPage() {
                       }}
                       className="ml-auto text-[11px] font-semibold text-[#0F62FE] hover:underline cursor-pointer"
                     >
-                      {r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight ? "Clear Tape" : "All 4 Sides"}
+                      {r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight ? "Clear" : "All 4"}
                     </button>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1 text-[11px]">
+                    <span className="font-medium text-[#5A6475]">Grain:</span>
+                    <select
+                      aria-label={`Piece ${pieceIndexToLetter(i)} grain`}
+                      value={r.grain}
+                      onChange={(e) =>
+                        setRows((p) =>
+                          p.map((x) =>
+                            x.id === r.id
+                              ? { ...x, grain: e.target.value as "follow" | GrainDirection }
+                              : x
+                          )
+                        )
+                      }
+                      className="rounded-md border border-[#DFE3EA] bg-white px-2 py-1 text-[11px]"
+                    >
+                      <option value="follow">Follow Board</option>
+                      <option value="none">No grain (Rotate)</option>
+                      <option value="along_length">Along Length</option>
+                      <option value="along_width">Along Width</option>
+                    </select>
                   </div>
                 </div>
               ))}
@@ -535,6 +620,7 @@ export function NewJobPage() {
                       tapeBottom: false,
                       tapeLeft: false,
                       tapeRight: false,
+                      grain: "follow",
                     },
                   ])
                 }
@@ -609,6 +695,13 @@ export function NewJobPage() {
                     pieces={b.pieces}
                     cuts={b.cuts}
                     leftovers={b.leftovers}
+                    pieceSpecs={rows.map((r) => ({
+                      tape_top: r.tapeTop,
+                      tape_bottom: r.tapeBottom,
+                      tape_left: r.tapeLeft,
+                      tape_right: r.tapeRight,
+                    }))}
+                    grainDirection={grainDirection}
                   />
                   {b.offcuts.length > 0 ? (
                     <div className="text-xs text-[#5A6475]">

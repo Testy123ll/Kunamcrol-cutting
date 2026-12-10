@@ -76,6 +76,7 @@ export interface JobPieceDetail {
   tape_bottom?: boolean;
   tape_left?: boolean;
   tape_right?: boolean;
+  grain_direction?: "none" | "along_length" | "along_width";
 }
 
 export interface JobPaymentDetail {
@@ -117,6 +118,8 @@ export interface JobDetail {
   kerf_mm: number;
   edge_tape_mm?: number;
   trim_mm: number;
+  grain_direction?: "none" | "along_length" | "along_width";
+  edge_banding_note?: string;
   boards_supplied: number | null;
   boards_needed: number;
   total_pieces: number;
