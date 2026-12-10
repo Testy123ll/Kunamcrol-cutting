@@ -50,4 +50,12 @@
   .page-break-after {
     page-break-after: always;
   }
+  .print-svg-container {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  .print-svg-element {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
 }
