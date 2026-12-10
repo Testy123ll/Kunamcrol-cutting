@@ -37,6 +37,7 @@ export interface AppSettings {
   saw_cut_mm: number;
   edge_tape_mm: number;
   edge_trim_mm: number;
+  min_offcut_mm: number;
   cutting_charge_mode: "none" | "per_cut" | "per_piece";
   cutting_charge_kobo: number;
   print_office_copy: boolean;
@@ -118,6 +119,7 @@ export interface JobDetail {
   kerf_mm: number;
   edge_tape_mm?: number;
   trim_mm: number;
+  min_offcut_mm?: number;
   grain_direction?: "none" | "along_length" | "along_width";
   edge_banding_note?: string;
   boards_supplied: number | null;

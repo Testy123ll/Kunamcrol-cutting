@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { check, MAX_PIECES, plan } from "@/lib/planner";
+import { check, groupBoardsByLayout, MAX_PIECES, plan } from "@/lib/planner";
 import { calculateEdgeBandingMeters, formatFromMm, toWholeMm } from "@/lib/format";
 import { calculateJobTotals } from "@/lib/moneyRules";
 
@@ -170,5 +170,27 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
     ]);
     // (600 + 400 + 400) * 2 = 2800 mm = 2.8 m
     expect(meters).toBe(2.8);
+  });
+
+  it("filters reusable offcuts by minOffcutMm and groups identical board layouts", () => {
+    const res = plan({
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      minOffcutMm: 300,
+      pieces: [{ l: 1000, w: 900, qty: 4 }],
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.boardsNeeded).toBe(2);
+    for (const b of res.boards) {
+      for (const o of b.offcuts) {
+        expect(Math.min(o.w, o.h)).toBeGreaterThanOrEqual(300);
+      }
+    }
+    const groups = groupBoardsByLayout(res.boards);
+    expect(groups.length).toBe(1);
+    expect(groups[0].count).toBe(2);
+    expect(groups[0].boardNumbers).toEqual([1, 2]);
   });
 });

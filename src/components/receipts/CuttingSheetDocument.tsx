@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { calculateEdgeBandingMeters, formatFromMm, pieceIndexToLetter } from "@/lib/format";
+import { groupBoardsByLayout } from "@/lib/planner";
 import type { JobDetail } from "@/types/database";
 import { BoardDiagramSvg } from "@/components/cutting/BoardDiagramSvg";
 import type { PrintPaperSize } from "./ReceiptDocument";
@@ -33,8 +35,10 @@ export function CuttingSheetDocument({
   job: JobDetail;
   paperSize: PrintPaperSize;
 }) {
+  const [groupIdentical, setGroupIdentical] = useState(true);
   const UL = job.board_length_mm - 2 * job.trim_mm;
   const UW = job.board_width_mm - 2 * job.trim_mm;
+  const layoutGroups = groupBoardsByLayout(job.boards);
   const bandingMeters = calculateEdgeBandingMeters(
     job.pieces.map((p) => ({
       lengthMm: p.length_mm,
@@ -118,7 +122,36 @@ export function CuttingSheetDocument({
         </table>
       </div>
 
-      {job.boards.map((b) => {
+      <div className="no-print flex items-center justify-between gap-2">
+        <span className="text-xs text-[#5A6475]">
+          {layoutGroups.length < job.boards.length
+            ? `${job.boards.length} boards grouped into ${layoutGroups.length} unique cut layout(s).`
+            : `${job.boards.length} unique board layout(s).`}
+        </span>
+        {layoutGroups.length < job.boards.length ? (
+          <button
+            type="button"
+            onClick={() => setGroupIdentical((v) => !v)}
+            className="rounded-lg border border-[#DFE3EA] bg-[#FAFBFD] px-2.5 py-1 text-xs font-semibold text-[#0F62FE] cursor-pointer"
+          >
+            {groupIdentical ? "Expand All Boards" : "Group Identical Layouts"}
+          </button>
+        ) : null}
+      </div>
+
+      {(groupIdentical
+        ? layoutGroups.map((g) => ({
+            board: g.representative,
+            title:
+              g.count > 1
+                ? `Boards ${g.boardNumbers.join(", ")} (×${g.count} identical layouts)`
+                : `Board ${g.boardNumbers[0]} of ${job.boards_needed}`,
+          }))
+        : job.boards.map((b) => ({
+            board: b,
+            title: `Board ${b.board_index} of ${job.boards_needed}`,
+          }))
+      ).map(({ board: b, title }) => {
         const counts: Record<number, number> = {};
         b.placements.forEach((p) => {
           counts[p.row] = (counts[p.row] ?? 0) + 1;
@@ -129,9 +162,7 @@ export function CuttingSheetDocument({
             key={b.board_index}
             className="page-break-after space-y-2 border-t border-[#DFE3EA] pt-3"
           >
-            <div className="text-sm font-bold">
-              Board {b.board_index} of {job.boards_needed}
-            </div>
+            <div className="text-sm font-bold">{title}</div>
             <div className="text-xs text-[#5A6475]">
               On this board:{" "}
               {Object.keys(counts)

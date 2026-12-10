@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   saw_cut_mm: 3,
   edge_tape_mm: 0,
   edge_trim_mm: 0,
+  min_offcut_mm: 100,
   cutting_charge_mode: "none",
   cutting_charge_kobo: 0,
   print_office_copy: false,

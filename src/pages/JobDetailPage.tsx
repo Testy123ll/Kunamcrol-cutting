@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Printer, Share2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Edit3, Printer, Share2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { formatLagosDateTime, formatNairaFromKobo, nairaToKobo } from "@/lib/format";
 import { shareOrDownloadElementPdf } from "@/lib/receiptPdf";
 import type { JobDetail, PaymentMethod } from "@/types/database";
 import { CuttingSheetDocument } from "@/components/receipts/CuttingSheetDocument";
+import { PartLabelsDocument } from "@/components/receipts/PartLabelsDocument";
 import { ReceiptDocument, type PrintPaperSize } from "@/components/receipts/ReceiptDocument";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -23,7 +24,7 @@ export function JobDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [docView, setDocView] = useState<"receipt" | "sheet" | "all">("receipt");
+  const [docView, setDocView] = useState<"receipt" | "sheet" | "labels" | "all">("receipt");
   const [paperSize, setPaperSize] = useState<PrintPaperSize>("a4");
   const [shareMsg, setShareMsg] = useState<string | null>(null);
 
@@ -134,7 +135,11 @@ export function JobDetailPage() {
   const handleShare = async () => {
     if (!job) return;
     const elId =
-      docView === "sheet" ? "kunamcrol-cutting-sheet-doc" : "kunamcrol-receipt-doc";
+      docView === "sheet"
+        ? "kunamcrol-cutting-sheet-doc"
+        : docView === "labels"
+          ? "kunamcrol-part-labels-doc"
+          : "kunamcrol-receipt-doc";
     const docNum = job.receipt_number ?? job.quote_number;
     const mode = await shareOrDownloadElementPdf(elId, `${docNum}.pdf`, `KUNAMCROL ${docNum}`);
     setShareMsg(mode === "shared" ? "PDF shared." : `Downloaded ${docNum}.pdf`);
@@ -169,8 +174,19 @@ export function JobDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(job.status === "quote" || staff?.role === "manager") &&
+          job.status !== "collected" &&
+          job.status !== "cancelled" ? (
+            <Link to={`/jobs/new?edit=${job.id}`}>
+              <Button size="sm" variant="outline">
+                <Edit3 className="h-4 w-4" />
+                Edit Cut Plan
+              </Button>
+            </Link>
+          ) : null}
+
           <div className="flex rounded-lg border border-[#DFE3EA] bg-white p-1">
-            {(["receipt", "sheet", "all"] as const).map((v) => (
+            {(["receipt", "sheet", "labels", "all"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -179,7 +195,13 @@ export function JobDetailPage() {
                   docView === v ? "bg-[#0F62FE] text-white" : "text-[#5A6475]"
                 }`}
               >
-                {v === "receipt" ? "Cutting Receipt" : v === "sheet" ? "Cutting Sheet" : "Print All"}
+                {v === "receipt"
+                  ? "Cutting Receipt"
+                  : v === "sheet"
+                    ? "Cutting Sheet"
+                    : v === "labels"
+                      ? "Part Labels"
+                      : "Print All"}
               </button>
             ))}
           </div>
@@ -349,6 +371,10 @@ export function JobDetailPage() {
 
       {(docView === "sheet" || docView === "all") ? (
         <CuttingSheetDocument job={job} paperSize={paperSize} />
+      ) : null}
+
+      {(docView === "labels" || docView === "all") ? (
+        <PartLabelsDocument job={job} paperSize={paperSize} />
       ) : null}
     </div>
   );

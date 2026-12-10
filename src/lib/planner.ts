@@ -15,6 +15,7 @@ export interface PlannerOptions {
   boardW: number;
   kerf?: number;
   trim?: number;
+  minOffcutMm?: number;
   pieces: PlannerPieceInput[];
 }
 
@@ -77,7 +78,7 @@ interface InternalBoard {
   cuts: CutLine[];
 }
 
-type SortKey = "area" | "long" | "short" | "length" | "width";
+type SortKey = "area" | "long" | "short" | "length" | "width" | "perimeter" | "diff";
 type FitRule = "baf" | "bssf" | "blsf";
 type SplitRule = "V" | "H" | "SLAS" | "LLAS";
 
@@ -87,6 +88,8 @@ const SORTS: Record<SortKey, (a: InternalItem, b: InternalItem) => number> = {
   short: (a, b) => b.w - a.w || b.l - a.l,
   length: (a, b) => b.l - a.l || b.w - a.w,
   width: (a, b) => b.w - a.w || b.l - a.l,
+  perimeter: (a, b) => 2 * (b.l + b.w) - 2 * (a.l + a.w) || b.l * b.w - a.l * a.w,
+  diff: (a, b) => Math.abs(b.l - b.w) - Math.abs(a.l - a.w) || b.l * b.w - a.l * a.w,
 };
 
 const FITS: FitRule[] = ["baf", "bssf", "blsf"];
@@ -202,6 +205,7 @@ export function plan(opts: PlannerOptions): PlanResult {
   const { boardL, boardW } = opts;
   const kerf = opts.kerf === undefined ? 3 : opts.kerf;
   const trim = opts.trim === undefined ? 0 : opts.trim;
+  const minOffcutMm = opts.minOffcutMm === undefined ? 100 : opts.minOffcutMm;
 
   if (!pos(boardL) || !pos(boardW)) {
     errors.push("Board length and width must be whole numbers above zero.");
@@ -211,6 +215,9 @@ export function plan(opts: PlannerOptions): PlanResult {
   }
   if (!Number.isInteger(trim) || trim < 0) {
     errors.push("Trim must be zero or more.");
+  }
+  if (!Number.isInteger(minOffcutMm) || minOffcutMm < 0) {
+    errors.push("Minimum usable offcut size must be zero or more.");
   }
 
   const pieces = opts.pieces || [];
@@ -283,7 +290,7 @@ export function plan(opts: PlannerOptions): PlanResult {
     pieces: b.pieces,
     cuts: b.cuts,
     leftovers: b.free,
-    offcuts: b.free.filter((r) => Math.min(r.w, r.h) >= 100),
+    offcuts: b.free.filter((r) => Math.min(r.w, r.h) >= minOffcutMm),
   }));
   const used = items.reduce((a, it) => a + it.l * it.w, 0);
   const totalArea = boards.length * boardL * boardW;
@@ -373,4 +380,37 @@ export function check(res: Extract<PlanResult, { ok: true }>, opts: PlannerOptio
     if (!want[key]) bad.push(`unexpected piece ${key}`);
   });
   return bad;
+}
+
+export interface BoardLayoutGroup<T> {
+  signature: string;
+  boardNumbers: number[];
+  count: number;
+  representative: T;
+}
+
+export function groupBoardsByLayout<
+  T extends { placements?: PlacedPiece[]; pieces?: PlacedPiece[]; cuts: CutLine[] }
+>(boards: T[]): BoardLayoutGroup<T>[] {
+  const groups = new Map<string, BoardLayoutGroup<T>>();
+  boards.forEach((b, idx) => {
+    const items = (b.placements ?? b.pieces ?? []).map(
+      (p) => `${p.row}:${p.x},${p.y},${p.w},${p.h}`
+    );
+    const cutsSig = b.cuts.map((c) => `${c.dir}:${c.pos}`).join("|");
+    const sig = `${items.join(";")}#${cutsSig}`;
+    const existing = groups.get(sig);
+    if (existing) {
+      existing.boardNumbers.push(idx + 1);
+      existing.count += 1;
+    } else {
+      groups.set(sig, {
+        signature: sig,
+        boardNumbers: [idx + 1],
+        count: 1,
+        representative: b,
+      });
+    }
+  });
+  return Array.from(groups.values());
 }

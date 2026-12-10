@@ -22,6 +22,7 @@ export function StaffAdminPage() {
   const [prefix, setPrefix] = useState(settings.receipt_prefix);
   const [sawCutMm, setSawCutMm] = useState(String(settings.saw_cut_mm));
   const [edgeTapeMm, setEdgeTapeMm] = useState(String(settings.edge_tape_mm ?? 0));
+  const [minOffcutMm, setMinOffcutMm] = useState(String(settings.min_offcut_mm ?? 100));
   const [chargeMode, setChargeMode] = useState(settings.cutting_charge_mode);
   const [chargeNaira, setChargeNaira] = useState(String(Math.round(settings.cutting_charge_kobo / 100)));
   const [printOfficeCopy, setPrintOfficeCopy] = useState(settings.print_office_copy);
@@ -63,6 +64,7 @@ export function StaffAdminPage() {
         receipt_prefix: prefix.trim() || "K-",
         saw_cut_mm: Math.max(0, Math.round(Number(sawCutMm) || 0)),
         edge_tape_mm: Math.max(0, Math.round(Number(edgeTapeMm) || 0)),
+        min_offcut_mm: Math.max(0, Math.round(Number(minOffcutMm) || 0)),
         cutting_charge_mode: chargeMode,
         cutting_charge_kobo: Math.max(0, Math.round(Number(chargeNaira) || 0)) * 100,
         print_office_copy: printOfficeCopy,
@@ -139,6 +141,13 @@ export function StaffAdminPage() {
             min="0"
             value={edgeTapeMm}
             onChange={(e) => setEdgeTapeMm(e.target.value)}
+          />
+          <Input
+            label="Min Usable Offcut (mm)"
+            type="number"
+            min="0"
+            value={minOffcutMm}
+            onChange={(e) => setMinOffcutMm(e.target.value)}
           />
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium text-[#5A6475]">Cutting Charge Mode</label>

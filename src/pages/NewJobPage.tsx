@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Plus, Trash2, UserPlus } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Plus, Trash2, UserPlus } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useOffline } from "@/context/OfflineContext";
 import { generateTempOfflineRef } from "@/lib/offlineDb";
@@ -15,8 +15,8 @@ import {
   UNIT_FACTORS,
 } from "@/lib/format";
 import { calculateJobTotals } from "@/lib/moneyRules";
-import { plan, type GrainDirection, type PlanResult } from "@/lib/planner";
-import type { BoardSource, Customer, UnitType } from "@/types/database";
+import { groupBoardsByLayout, plan, type GrainDirection, type PlanResult } from "@/lib/planner";
+import type { BoardSource, Customer, JobDetail, UnitType } from "@/types/database";
 import { BoardDiagramSvg, pieceHue } from "@/components/cutting/BoardDiagramSvg";
 import { EdgeBandingBox } from "@/components/cutting/EdgeBandingBox";
 import { Button } from "@/components/ui/Button";
@@ -42,6 +42,10 @@ export function NewJobPage() {
   const { staff, settings } = useAuth();
   const { online, enqueueOfflineJob } = useOffline();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const editJobId = searchParams.get("edit");
+  const [editQuoteNumber, setEditQuoteNumber] = useState<string | null>(null);
+  const [groupIdentical, setGroupIdentical] = useState(true);
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +65,7 @@ export function NewJobPage() {
   const [kerf, setKerf] = useState(String(settings.saw_cut_mm));
   const [edgeTape, setEdgeTape] = useState(String(settings.edge_tape_mm ?? 0));
   const [trim, setTrim] = useState(String(settings.edge_trim_mm));
+  const [minOffcutMm, setMinOffcutMm] = useState(String(settings.min_offcut_mm ?? 100));
   const [grainDirection, setGrainDirection] = useState<GrainDirection>("none");
   const [edgeBandingNote, setEdgeBandingNote] = useState("");
   const [boardsSupplied, setBoardsSupplied] = useState("1");
@@ -103,9 +108,50 @@ export function NewJobPage() {
     const { data } = await supabase.from("customers").select("*").order("full_name");
     const list = (data as Customer[]) ?? [];
     setCustomers(list);
-    if (list.length > 0) setCustomerId((prev) => prev || list[0].id);
+    if (list.length > 0 && !editJobId) setCustomerId((prev) => prev || list[0].id);
+
+    if (editJobId && online) {
+      const { data: det } = await supabase.rpc("get_job_detail", { p_job_id: editJobId });
+      if (det) {
+        const job = det as JobDetail;
+        setEditQuoteNumber(job.receipt_number ?? job.quote_number);
+        setCustomerId(job.customer_id);
+        setBoardSource(job.board_source);
+        setBoardName(job.board_name);
+        setBoardColour(job.board_colour);
+        setThickness(job.thickness);
+        setBoardNote(job.board_note);
+        setUnit(job.unit);
+        setBoardL(formatFromMm(job.board_length_mm, job.unit));
+        setBoardW(formatFromMm(job.board_width_mm, job.unit));
+        setKerf(formatFromMm(job.kerf_mm, job.unit));
+        setEdgeTape(formatFromMm(job.edge_tape_mm ?? 0, job.unit));
+        setTrim(formatFromMm(job.trim_mm, job.unit));
+        setMinOffcutMm(String(job.min_offcut_mm ?? 100));
+        setGrainDirection(job.grain_direction ?? "none");
+        setEdgeBandingNote(job.edge_banding_note ?? "");
+        if (job.boards_supplied !== null) setBoardsSupplied(String(job.boards_supplied));
+        if (job.pieces.length > 0) {
+          setRows(
+            job.pieces.map((p) => ({
+              id: p.id,
+              label: p.label,
+              length: formatFromMm(p.length_mm, job.unit),
+              width: formatFromMm(p.width_mm, job.unit),
+              qty: String(p.quantity),
+              priceNaira: String(Math.round(p.unit_price_kobo / 100)),
+              tapeTop: Boolean(p.tape_top),
+              tapeBottom: Boolean(p.tape_bottom),
+              tapeLeft: Boolean(p.tape_left),
+              tapeRight: Boolean(p.tape_right),
+              grain: p.grain_direction ?? "follow",
+            }))
+          );
+        }
+      }
+    }
     setLoading(false);
-  }, []);
+  }, [editJobId, online]);
 
   useEffect(() => {
     void loadCustomers();
@@ -168,6 +214,7 @@ export function NewJobPage() {
       boardW: toWholeMm(parseFloat(boardW), unit),
       kerf: sawKerfMm,
       trim: trim.trim() === "" ? 0 : toWholeMm(parseFloat(trim), unit),
+      minOffcutMm: Math.max(0, Math.round(Number(minOffcutMm) || 0)),
       pieces: rows.map((r) => {
         const deductL = (r.tapeLeft ? tapeDeductMm : 0) + (r.tapeRight ? tapeDeductMm : 0);
         const deductW = (r.tapeTop ? tapeDeductMm : 0) + (r.tapeBottom ? tapeDeductMm : 0);
@@ -291,6 +338,54 @@ export function NewJobPage() {
       return;
     }
 
+    if (editJobId) {
+      const { data: updData, error: updErr } = await supabase.rpc("update_cutting_job", {
+        p_job_id: editJobId,
+        p_customer_id: customerId,
+        p_board_name: boardName.trim(),
+        p_board_colour: boardColour.trim(),
+        p_thickness: thickness.trim(),
+        p_board_source: boardSource,
+        p_board_note: boardNote.trim(),
+        p_unit: unit,
+        p_board_length_mm: res.boardL,
+        p_board_width_mm: res.boardW,
+        p_kerf_mm: sawKerfMm,
+        p_edge_tape_mm: Math.max(0, tapeSpaceMm),
+        p_trim_mm: res.trim,
+        p_boards_supplied: boardSource === "own" ? Math.max(0, parseInt(boardsSupplied || "0", 10)) : null,
+        p_boards_needed: res.boardsNeeded,
+        p_total_pieces: res.totalPieces,
+        p_total_cuts: res.totalCuts,
+        p_waste_pct: res.wastePct,
+        p_pieces: rows.map((r, i) => ({
+          piece_letter: pieceIndexToLetter(i),
+          label: r.label.trim(),
+          length_mm: toWholeMm(parseFloat(r.length), unit),
+          width_mm: toWholeMm(parseFloat(r.width), unit),
+          quantity: Number(r.qty),
+          unit_price_kobo: nairaToKobo(Number(r.priceNaira)),
+          tape_top: r.tapeTop,
+          tape_bottom: r.tapeBottom,
+          tape_left: r.tapeLeft,
+          tape_right: r.tapeRight,
+          grain_direction: r.grain === "follow" ? grainDirection : r.grain,
+        })),
+        p_boards: res.boards,
+        p_plan_json: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+        p_grain_direction: grainDirection,
+        p_edge_banding_note: edgeBandingNote.trim(),
+        p_min_offcut_mm: Math.max(0, Math.round(Number(minOffcutMm) || 0)),
+      });
+      setSaving(false);
+      if (updErr || !updData?.job_id) {
+        setError(updErr?.message ?? "Failed to update cutting job.");
+        return;
+      }
+      navigate(`/jobs/${editJobId}`);
+      return;
+    }
+
     const { data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
       p_customer_id: customerId,
       p_board_name: boardName.trim(),
@@ -326,6 +421,7 @@ export function NewJobPage() {
       p_plan_json: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
       p_grain_direction: grainDirection,
       p_edge_banding_note: edgeBandingNote.trim(),
+      p_min_offcut_mm: Math.max(0, Math.round(Number(minOffcutMm) || 0)),
     });
     setSaving(false);
 
@@ -344,11 +440,21 @@ export function NewJobPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-[#151922]">New Cutting Job</h1>
-        <p className="text-sm text-[#5A6475]">
-          Straight edge-to-edge cuts only. Pieces rotate 90° automatically.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-bold text-[#151922]">
+            {editQuoteNumber ? `Edit Cut Plan — ${editQuoteNumber}` : "New Cutting Job"}
+          </h1>
+          <p className="text-sm text-[#5A6475]">
+            Straight edge-to-edge cuts only. Checks multiple strategies for the best cut.
+          </p>
+        </div>
+        {editJobId ? (
+          <Button variant="outline" size="sm" onClick={() => navigate(`/jobs/${editJobId}`)}>
+            <ArrowLeft className="h-4 w-4" />
+            Back to Job
+          </Button>
+        ) : null}
       </div>
 
       {error ? (
@@ -358,7 +464,7 @@ export function NewJobPage() {
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-5">
+        <div id="selection-panel" className="space-y-4 lg:col-span-5">
           {/* Customer */}
           <Card className="space-y-3">
             <div className="flex items-center justify-between">
@@ -440,12 +546,21 @@ export function NewJobPage() {
               </div>
             </div>
 
-            <Input
-              label="Edge Banding Type / Colour (Optional)"
-              placeholder="e.g. 2mm PVC White"
-              value={edgeBandingNote}
-              onChange={(e) => setEdgeBandingNote(e.target.value)}
-            />
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="Edge Banding Type / Colour"
+                placeholder="e.g. 2mm PVC White"
+                value={edgeBandingNote}
+                onChange={(e) => setEdgeBandingNote(e.target.value)}
+              />
+              <Input
+                label="Min Usable Offcut (mm)"
+                type="number"
+                min="0"
+                value={minOffcutMm}
+                onChange={(e) => setMinOffcutMm(e.target.value)}
+              />
+            </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
@@ -586,7 +701,13 @@ export function NewJobPage() {
             </div>
 
             <Button className="w-full" size="lg" disabled={saving} onClick={() => void handleSaveQuote()}>
-              {saving ? "Saving..." : online ? "Save as Quote" : "Save Offline (Not yet synced)"}
+              {saving
+                ? "Saving..."
+                : editJobId
+                  ? "Update Quote & Cut Plan"
+                  : online
+                    ? "Save as Quote"
+                    : "Save Offline (Not yet synced)"}
             </Button>
           </Card>
         </div>
@@ -624,22 +745,58 @@ export function NewJobPage() {
                 </Card>
               ) : null}
 
-              <Card className="bg-[#EDF4FF] text-xs text-[#0F62FE]">
-                This layout is a good plan found by trying many layouts, not a proven best one. (Minimum by area: {planResult.minBoardsByArea} board(s).)
+              <Card className="flex flex-wrap items-center justify-between gap-2 bg-[#EDF4FF] text-xs text-[#0F62FE]">
+                <span>
+                  Best layout found ({planResult.strategy}) • Min by area: {planResult.minBoardsByArea} board(s). Not a proven global optimum.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      document
+                        .getElementById("selection-panel")
+                        ?.scrollIntoView({ behavior: "smooth" })
+                    }
+                    className="rounded-md bg-white px-2.5 py-1 font-semibold text-[#0F62FE] cursor-pointer"
+                  >
+                    ← Back to Selection
+                  </button>
+                  {groupBoardsByLayout(planResult.boards).length < planResult.boards.length ? (
+                    <button
+                      type="button"
+                      onClick={() => setGroupIdentical((v) => !v)}
+                      className="rounded-md bg-white px-2.5 py-1 font-semibold text-[#0F62FE] cursor-pointer"
+                    >
+                      {groupIdentical ? "Expand Boards" : "Group Identical"}
+                    </button>
+                  ) : null}
+                </div>
               </Card>
 
-              {planResult.boards.map((b, bi) => (
-                <Card key={bi} className="space-y-3">
+              {(groupIdentical
+                ? groupBoardsByLayout(planResult.boards).map((g) => ({
+                    board: g.representative,
+                    boardIndex: g.boardNumbers[0],
+                    title:
+                      g.count > 1
+                        ? `Boards ${g.boardNumbers.join(", ")} (×${g.count} identical layouts)`
+                        : `Board ${g.boardNumbers[0]} of ${planResult.boardsNeeded}`,
+                  }))
+                : planResult.boards.map((b, bi) => ({
+                    board: b,
+                    boardIndex: bi + 1,
+                    title: `Board ${bi + 1} of ${planResult.boardsNeeded}`,
+                  }))
+              ).map(({ board: b, boardIndex, title }) => (
+                <Card key={boardIndex} className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="font-bold text-[#151922]">
-                      Board {bi + 1} of {planResult.boardsNeeded}
-                    </h3>
+                    <h3 className="font-bold text-[#151922]">{title}</h3>
                     <span className="text-xs text-[#5A6475]">
-                      {b.cuts.length} cuts • {b.offcuts.length} reusable offcuts
+                      {b.cuts.length} cuts • {b.offcuts.length} usable offcut(s) ≥ {minOffcutMm || 0}mm
                     </span>
                   </div>
                   <BoardDiagramSvg
-                    boardIndex={bi + 1}
+                    boardIndex={boardIndex}
                     boardL={planResult.boardL}
                     boardW={planResult.boardW}
                     trim={planResult.trim}
