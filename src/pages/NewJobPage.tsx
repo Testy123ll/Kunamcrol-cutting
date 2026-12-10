@@ -1,0 +1,629 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Plus, Trash2, UserPlus } from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { useOffline } from "@/context/OfflineContext";
+import { generateTempOfflineRef } from "@/lib/offlineDb";
+import { supabase } from "@/lib/supabase";
+import {
+  formatFromMm,
+  formatNairaFromKobo,
+  nairaToKobo,
+  pieceIndexToLetter,
+  toWholeMm,
+  UNIT_FACTORS,
+} from "@/lib/format";
+import { calculateJobTotals } from "@/lib/moneyRules";
+import { plan, type PlanResult } from "@/lib/planner";
+import type { BoardSource, Customer, UnitType } from "@/types/database";
+import { BoardDiagramSvg, pieceHue } from "@/components/cutting/BoardDiagramSvg";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { LoadingState } from "@/components/ui/StateViews";
+
+interface PieceRowForm {
+  id: string;
+  label: string;
+  length: string;
+  width: string;
+  qty: string;
+  priceNaira: string;
+  tapeTop: boolean;
+  tapeBottom: boolean;
+  tapeLeft: boolean;
+  tapeRight: boolean;
+}
+
+export function NewJobPage() {
+  const { staff, settings } = useAuth();
+  const { online, enqueueOfflineJob } = useOffline();
+  const navigate = useNavigate();
+
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [customerId, setCustomerId] = useState("");
+  const [showQuickCust, setShowQuickCust] = useState(false);
+  const [quickName, setQuickName] = useState("");
+  const [quickPhone, setQuickPhone] = useState("");
+
+  const [boardSource, setBoardSource] = useState<BoardSource>("affiliate");
+  const [boardName, setBoardName] = useState("MDF");
+  const [boardColour, setBoardColour] = useState("White");
+  const [thickness, setThickness] = useState("18mm");
+  const [boardNote, setBoardNote] = useState("");
+  const [unit, setUnit] = useState<UnitType>("mm");
+  const [boardL, setBoardL] = useState("2440");
+  const [boardW, setBoardW] = useState("1220");
+  const [kerf, setKerf] = useState(String(settings.saw_cut_mm));
+  const [edgeTape, setEdgeTape] = useState(String(settings.edge_tape_mm ?? 0));
+  const [trim, setTrim] = useState(String(settings.edge_trim_mm));
+  const [boardsSupplied, setBoardsSupplied] = useState("1");
+
+  const [rows, setRows] = useState<PieceRowForm[]>([
+    {
+      id: crypto.randomUUID(),
+      label: "Cabinet Side",
+      length: "400",
+      width: "400",
+      qty: "12",
+      priceNaira: "500",
+      tapeTop: false,
+      tapeBottom: false,
+      tapeLeft: false,
+      tapeRight: false,
+    },
+    {
+      id: crypto.randomUUID(),
+      label: "Shelf",
+      length: "300",
+      width: "300",
+      qty: "13",
+      priceNaira: "400",
+      tapeTop: false,
+      tapeBottom: false,
+      tapeLeft: false,
+      tapeRight: false,
+    },
+  ]);
+
+  const [planResult, setPlanResult] = useState<PlanResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const loadCustomers = useCallback(async () => {
+    setLoading(true);
+    const { data } = await supabase.from("customers").select("*").order("full_name");
+    const list = (data as Customer[]) ?? [];
+    setCustomers(list);
+    if (list.length > 0) setCustomerId((prev) => prev || list[0].id);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadCustomers();
+  }, [loadCustomers]);
+
+  const handleUnitChange = (nextUnit: UnitType) => {
+    const oldF = UNIT_FACTORS[unit];
+    const newF = UNIT_FACTORS[nextUnit];
+    const conv = (v: string) => {
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? String(Math.round(((n * oldF) / newF) * 100) / 100) : v;
+    };
+    setBoardL(conv(boardL));
+    setBoardW(conv(boardW));
+    setKerf(conv(kerf));
+    setEdgeTape(conv(edgeTape));
+    setTrim(conv(trim));
+    setRows((prev) =>
+      prev.map((r) => ({ ...r, length: conv(r.length), width: conv(r.width) }))
+    );
+    setUnit(nextUnit);
+  };
+
+  const handleQuickCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (quickName.trim().length < 2 || quickPhone.trim().length < 7) {
+      setError("Customer name and phone number are required.");
+      return;
+    }
+    const { data, error: insErr } = await supabase
+      .from("customers")
+      .insert({
+        full_name: quickName.trim(),
+        phone: quickPhone.trim(),
+        created_by: staff?.id ?? null,
+      })
+      .select("*")
+      .single();
+    if (insErr || !data) {
+      setError(insErr?.message ?? "Failed to create customer");
+      return;
+    }
+    const c = data as Customer;
+    setCustomers((prev) => [c, ...prev]);
+    setCustomerId(c.id);
+    setQuickName("");
+    setQuickPhone("");
+    setShowQuickCust(false);
+  };
+
+  const runPlanner = (): PlanResult => {
+    const sawKerfMm = kerf.trim() === "" ? 3 : toWholeMm(parseFloat(kerf), unit);
+    const tapeSpaceMm = Math.max(
+      0,
+      edgeTape.trim() === "" ? 0 : toWholeMm(parseFloat(edgeTape), unit)
+    );
+    const res = plan({
+      boardL: toWholeMm(parseFloat(boardL), unit),
+      boardW: toWholeMm(parseFloat(boardW), unit),
+      kerf: sawKerfMm,
+      trim: trim.trim() === "" ? 0 : toWholeMm(parseFloat(trim), unit),
+      pieces: rows.map((r) => {
+        const extraL = (r.tapeLeft ? tapeSpaceMm : 0) + (r.tapeRight ? tapeSpaceMm : 0);
+        const extraW = (r.tapeTop ? tapeSpaceMm : 0) + (r.tapeBottom ? tapeSpaceMm : 0);
+        return {
+          l: toWholeMm(parseFloat(r.length), unit) + extraL,
+          w: toWholeMm(parseFloat(r.width), unit) + extraW,
+          qty: Number(r.qty),
+        };
+      }),
+    });
+    setPlanResult(res);
+    return res;
+  };
+
+  const totals = useMemo(() => {
+    try {
+      const priced = rows.map((r) => ({
+        quantity: Number(r.qty) || 0,
+        unitPriceKobo: nairaToKobo(Number(r.priceNaira)),
+      }));
+      return calculateJobTotals(priced);
+    } catch {
+      return { piecesTotalKobo: 0, totalKobo: 0 };
+    }
+  }, [rows]);
+
+  const handleSaveQuote = async () => {
+    setError(null);
+    if (!customerId) {
+      setError("Select or create a customer first.");
+      return;
+    }
+    if (!boardName.trim() || !boardColour.trim()) {
+      setError("Board name and colour are required.");
+      return;
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const p = Number(rows[i].priceNaira);
+      if (rows[i].priceNaira.trim() === "" || !Number.isFinite(p) || p < 0) {
+        setError(`Row ${i + 1}: enter a valid whole Naira price each.`);
+        return;
+      }
+    }
+
+    const res = runPlanner();
+    if (!res.ok) {
+      setError(res.errors.join(" "));
+      return;
+    }
+
+    setSaving(true);
+    if (!online) {
+      const clientOfflineId = crypto.randomUUID();
+      const tempRef = generateTempOfflineRef(clientOfflineId);
+      const cust = customers.find((c) => c.id === customerId);
+      await enqueueOfflineJob({
+        clientOfflineId,
+        tempRef,
+        customerId,
+        customerName: cust?.full_name ?? "Customer",
+        customerPhone: cust?.phone ?? "",
+        boardName: boardName.trim(),
+        boardColour: boardColour.trim(),
+        thickness: thickness.trim(),
+        boardSource,
+        boardNote: boardNote.trim(),
+        unit,
+        boardLengthMm: res.boardL,
+        boardWidthMm: res.boardW,
+        kerfMm: res.kerf,
+        trimMm: res.trim,
+        boardsSupplied:
+          boardSource === "own" ? Math.max(0, parseInt(boardsSupplied || "0", 10)) : null,
+        boardsNeeded: res.boardsNeeded,
+        totalPieces: res.totalPieces,
+        totalCuts: res.totalCuts,
+        wastePct: res.wastePct,
+        totalKobo: totals.totalKobo,
+        pieces: rows.map((r, i) => ({
+          piece_letter: pieceIndexToLetter(i),
+          label: r.label.trim(),
+          length_mm: toWholeMm(parseFloat(r.length), unit),
+          width_mm: toWholeMm(parseFloat(r.width), unit),
+          quantity: Number(r.qty),
+          unit_price_kobo: nairaToKobo(Number(r.priceNaira)),
+          tape_top: r.tapeTop,
+          tape_bottom: r.tapeBottom,
+          tape_left: r.tapeLeft,
+          tape_right: r.tapeRight,
+        })),
+        boards: res.boards,
+        planJson: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+        syncStatus: "not_synced",
+        createdAt: new Date().toISOString(),
+      });
+      setSaving(false);
+      navigate("/jobs");
+      return;
+    }
+
+    const sawKerfMm = kerf.trim() === "" ? 3 : toWholeMm(parseFloat(kerf), unit);
+    const tapeSpaceMm = edgeTape.trim() === "" ? 0 : toWholeMm(parseFloat(edgeTape), unit);
+    const { data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
+      p_customer_id: customerId,
+      p_board_name: boardName.trim(),
+      p_board_colour: boardColour.trim(),
+      p_thickness: thickness.trim(),
+      p_board_source: boardSource,
+      p_board_note: boardNote.trim(),
+      p_unit: unit,
+      p_board_length_mm: res.boardL,
+      p_board_width_mm: res.boardW,
+      p_kerf_mm: sawKerfMm,
+      p_edge_tape_mm: Math.max(0, tapeSpaceMm),
+      p_trim_mm: res.trim,
+      p_boards_supplied: boardSource === "own" ? Math.max(0, parseInt(boardsSupplied || "0", 10)) : null,
+      p_boards_needed: res.boardsNeeded,
+      p_total_pieces: res.totalPieces,
+      p_total_cuts: res.totalCuts,
+      p_waste_pct: res.wastePct,
+      p_pieces: rows.map((r, i) => ({
+        piece_letter: pieceIndexToLetter(i),
+        label: r.label.trim(),
+        length_mm: toWholeMm(parseFloat(r.length), unit),
+        width_mm: toWholeMm(parseFloat(r.width), unit),
+        quantity: Number(r.qty),
+        unit_price_kobo: nairaToKobo(Number(r.priceNaira)),
+        tape_top: r.tapeTop,
+        tape_bottom: r.tapeBottom,
+        tape_left: r.tapeLeft,
+        tape_right: r.tapeRight,
+      })),
+      p_boards: res.boards,
+      p_plan_json: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+    });
+    setSaving(false);
+
+    if (rpcErr || !data?.job_id) {
+      setError(rpcErr?.message ?? "Failed to save cutting job.");
+      return;
+    }
+
+    navigate(`/jobs/${data.job_id as string}`);
+  };
+
+  if (loading) return <LoadingState message="Loading customers & settings..." />;
+
+  const suppliedCount =
+    boardSource === "own" ? Math.max(0, parseInt(boardsSupplied || "0", 10)) : null;
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold text-[#151922]">New Cutting Job</h1>
+        <p className="text-sm text-[#5A6475]">
+          Straight edge-to-edge cuts only. Pieces rotate 90° automatically.
+        </p>
+      </div>
+
+      {error ? (
+        <div role="alert" className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-sm font-medium text-[#991B1B]">
+          {error}
+        </div>
+      ) : null}
+
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-5">
+          {/* Customer */}
+          <Card className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#151922]">1. Customer</h2>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setShowQuickCust((v) => !v)}
+              >
+                <UserPlus className="h-4 w-4" />
+                Quick Add
+              </Button>
+            </div>
+
+            <select
+              aria-label="Select Customer"
+              value={customerId}
+              onChange={(e) => setCustomerId(e.target.value)}
+              className="min-h-12 w-full rounded-lg border border-[#DFE3EA] bg-white px-3 text-sm"
+            >
+              <option value="">Select customer...</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.full_name} ({c.phone})
+                </option>
+              ))}
+            </select>
+
+            {showQuickCust ? (
+              <form onSubmit={(e) => void handleQuickCustomer(e)} className="space-y-2 rounded-lg bg-[#F7F8FA] p-3">
+                <Input label="Name *" value={quickName} onChange={(e) => setQuickName(e.target.value)} />
+                <Input label="Phone *" value={quickPhone} onChange={(e) => setQuickPhone(e.target.value)} />
+                <Button type="submit" size="sm" className="w-full">
+                  Save Customer
+                </Button>
+              </form>
+            ) : null}
+          </Card>
+
+          {/* Board */}
+          <Card className="space-y-3">
+            <h2 className="text-base font-bold text-[#151922]">2. Board &amp; Machine</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="Board Name *" value={boardName} onChange={(e) => setBoardName(e.target.value)} />
+              <Input label="Colour *" value={boardColour} onChange={(e) => setBoardColour(e.target.value)} />
+              <Input label="Thickness" value={thickness} onChange={(e) => setThickness(e.target.value)} />
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-[#5A6475]">Units</label>
+                <select
+                  aria-label="Units"
+                  value={unit}
+                  onChange={(e) => handleUnitChange(e.target.value as UnitType)}
+                  className="min-h-12 rounded-lg border border-[#DFE3EA] bg-white px-3 text-sm"
+                >
+                  <option value="mm">mm</option>
+                  <option value="cm">cm</option>
+                  <option value="in">inches</option>
+                  <option value="ft">feet</option>
+                </select>
+              </div>
+              <Input label={`Board Length (${unit})`} type="number" step="any" value={boardL} onChange={(e) => setBoardL(e.target.value)} />
+              <Input label={`Board Width (${unit})`} type="number" step="any" value={boardW} onChange={(e) => setBoardW(e.target.value)} />
+              <Input label={`Saw Cut (${unit})`} type="number" step="any" value={kerf} onChange={(e) => setKerf(e.target.value)} />
+              <Input label={`Edge Tape Space (${unit})`} type="number" step="any" min="0" value={edgeTape} onChange={(e) => setEdgeTape(e.target.value)} />
+              <Input label={`Edge Trim (${unit})`} type="number" step="any" value={trim} onChange={(e) => setTrim(e.target.value)} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-[#5A6475]">Boards From</label>
+                <select
+                  value={boardSource}
+                  onChange={(e) => setBoardSource(e.target.value as BoardSource)}
+                  className="min-h-12 rounded-lg border border-[#DFE3EA] bg-white px-3 text-sm"
+                >
+                  <option value="affiliate">Affiliate Shop</option>
+                  <option value="own">Customer&apos;s Own Boards</option>
+                </select>
+              </div>
+              {boardSource === "own" ? (
+                <Input
+                  label="Boards Supplied"
+                  type="number"
+                  min="0"
+                  value={boardsSupplied}
+                  onChange={(e) => setBoardsSupplied(e.target.value)}
+                />
+              ) : (
+                <Input
+                  label="Affiliate Receipt Note"
+                  placeholder="Optional ref"
+                  value={boardNote}
+                  onChange={(e) => setBoardNote(e.target.value)}
+                />
+              )}
+            </div>
+          </Card>
+
+          {/* Pieces */}
+          <Card className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#151922]">3. Pieces Wanted ({unit})</h2>
+              <span className="font-mono-tabular text-sm font-bold text-[#0F62FE]">
+                {formatNairaFromKobo(totals.totalKobo)}
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {rows.map((r, i) => (
+                <div key={r.id} className="space-y-2 rounded-lg border border-[#DFE3EA] bg-[#FAFBFD] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#151922]">
+                      <span
+                        className="mr-1.5 inline-block h-3 w-3 rounded-sm border border-black/20 align-middle"
+                        style={{ backgroundColor: pieceHue(i) }}
+                      />
+                      Piece {pieceIndexToLetter(i)}
+                    </span>
+                    {rows.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
+                        className="text-xs font-medium text-[#991B1B] hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="inline h-3.5 w-3.5" /> Remove
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <Input label="Length" type="number" step="any" value={r.length} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, length: e.target.value } : x)))} />
+                    <Input label="Width" type="number" step="any" value={r.width} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, width: e.target.value } : x)))} />
+                    <Input label="Qty" type="number" min="1" value={r.qty} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, qty: e.target.value } : x)))} />
+                    <Input label="Price Each (₦)" type="number" min="0" value={r.priceNaira} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, priceNaira: e.target.value } : x)))} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                    <span className="font-medium text-[#5A6475]">Edge Tape Sides:</span>
+                    {(
+                      [
+                        ["tapeTop", "Top"],
+                        ["tapeBottom", "Bottom"],
+                        ["tapeLeft", "Left"],
+                        ["tapeRight", "Right"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          setRows((p) =>
+                            p.map((x) => (x.id === r.id ? { ...x, [key]: !x[key] } : x))
+                          )
+                        }
+                        className={`rounded-md border px-2 py-1 font-semibold cursor-pointer ${
+                          r[key]
+                            ? "border-[#0F62FE] bg-[#EDF4FF] text-[#0F62FE]"
+                            : "border-[#DFE3EA] bg-white text-[#5A6475]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allOn = r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight;
+                        setRows((p) =>
+                          p.map((x) =>
+                            x.id === r.id
+                              ? {
+                                  ...x,
+                                  tapeTop: !allOn,
+                                  tapeBottom: !allOn,
+                                  tapeLeft: !allOn,
+                                  tapeRight: !allOn,
+                                }
+                              : x
+                          )
+                        );
+                      }}
+                      className="ml-auto text-[11px] font-semibold text-[#0F62FE] hover:underline cursor-pointer"
+                    >
+                      {r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight ? "Clear Tape" : "All 4 Sides"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setRows((prev) => [
+                    ...prev,
+                    {
+                      id: crypto.randomUUID(),
+                      label: "",
+                      length: "",
+                      width: "",
+                      qty: "1",
+                      priceNaira: "",
+                      tapeTop: false,
+                      tapeBottom: false,
+                      tapeLeft: false,
+                      tapeRight: false,
+                    },
+                  ])
+                }
+              >
+                <Plus className="h-4 w-4" />
+                Add Size
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => runPlanner()}>
+                Plan the Cuts
+              </Button>
+            </div>
+
+            <Button className="w-full" size="lg" disabled={saving} onClick={() => void handleSaveQuote()}>
+              {saving ? "Saving..." : online ? "Save as Quote" : "Save Offline (Not yet synced)"}
+            </Button>
+          </Card>
+        </div>
+
+        {/* Live Plan Output */}
+        <div className="space-y-4 lg:col-span-7">
+          {!planResult ? (
+            <Card className="py-12 text-center text-sm text-[#5A6475]">
+              Tap <strong>Plan the Cuts</strong> or <strong>Save as Quote</strong> to generate the board diagrams and cutting order.
+            </Card>
+          ) : !planResult.ok ? (
+            <Card className="border-[#FECACA] bg-[#FEF2F2] text-sm text-[#991B1B]">
+              <div className="font-bold">Please fix this first:</div>
+              <ul className="mt-1 list-disc pl-5">
+                {planResult.errors.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </Card>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Card><div className="text-xs text-[#5A6475]">Boards Needed</div><div className="font-mono-tabular text-xl font-bold">{planResult.boardsNeeded}</div></Card>
+                <Card><div className="text-xs text-[#5A6475]">Total Pieces</div><div className="font-mono-tabular text-xl font-bold">{planResult.totalPieces}</div></Card>
+                <Card><div className="text-xs text-[#5A6475]">Waste</div><div className="font-mono-tabular text-xl font-bold">{planResult.wastePct}%</div></Card>
+                <Card><div className="text-xs text-[#5A6475]">Total Cuts</div><div className="font-mono-tabular text-xl font-bold">{planResult.totalCuts}</div></Card>
+              </div>
+
+              {suppliedCount !== null && suppliedCount < planResult.boardsNeeded ? (
+                <Card className="border-[#FDE68A] bg-[#FFFBEB] text-xs font-medium text-[#92400E]">
+                  <strong>Not enough boards:</strong> Customer supplied {suppliedCount}, but{" "}
+                  {planResult.boardsNeeded} needed ({planResult.boardsNeeded - suppliedCount} more
+                  needed — extra boards are bought from the affiliate on a separate receipt).
+                </Card>
+              ) : null}
+
+              <Card className="bg-[#EDF4FF] text-xs text-[#0F62FE]">
+                This layout is a good plan found by trying many layouts, not a proven best one. (Minimum by area: {planResult.minBoardsByArea} board(s).)
+              </Card>
+
+              {planResult.boards.map((b, bi) => (
+                <Card key={bi} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-bold text-[#151922]">
+                      Board {bi + 1} of {planResult.boardsNeeded}
+                    </h3>
+                    <span className="text-xs text-[#5A6475]">
+                      {b.cuts.length} cuts • {b.offcuts.length} reusable offcuts
+                    </span>
+                  </div>
+                  <BoardDiagramSvg
+                    boardIndex={bi + 1}
+                    boardL={planResult.boardL}
+                    boardW={planResult.boardW}
+                    trim={planResult.trim}
+                    kerf={planResult.kerf}
+                    unit={unit}
+                    pieces={b.pieces}
+                    cuts={b.cuts}
+                    leftovers={b.leftovers}
+                  />
+                  {b.offcuts.length > 0 ? (
+                    <div className="text-xs text-[#5A6475]">
+                      <strong>Reusable offcuts:</strong>{" "}
+                      {b.offcuts
+                        .map((o) => `${formatFromMm(o.w, unit)} × ${formatFromMm(o.h, unit)} ${unit}`)
+                        .join(" • ")}
+                    </div>
+                  ) : null}
+                </Card>
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

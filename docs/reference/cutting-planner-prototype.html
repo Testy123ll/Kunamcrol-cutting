@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cutting Planner Prototype</title>
+<style>
+:root{--bg:#fff;--ink:#1f2430;--mute:#6b7280;--line:#eceef2;--acc:#2563eb;--ok:#15803d;--bad:#b91c1c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:0 16px 50px}
+.demo{background:#fff1c2;color:#5c4200;text-align:center;font-size:13px;padding:6px 16px}
+h1{font-size:21px;margin:14px 0 2px}h2{font-size:17px;margin:4px 0 10px}h3{font-size:15px;margin:14px 0 6px}
+.mute{color:var(--mute);font-size:14px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+label{display:block;font-size:13px;color:var(--mute);margin:0 0 3px}
+input,select,button{font:inherit;border-radius:8px;border:1px solid #d7dbe3;padding:9px 10px;background:#fff;color:var(--ink);min-width:0}
+input{width:100%}button{cursor:pointer;white-space:nowrap}.p{background:var(--acc);border-color:var(--acc);color:#fff}.x{color:var(--bad)}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.rows{display:grid;gap:8px}.prow{display:grid;grid-template-columns:1fr 1fr 80px auto;gap:8px;align-items:end}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stats .card{margin:0}.stats b{display:block;font-size:24px}
+.err{background:#fef2f2;border:1px solid #fecaca;color:var(--bad);border-radius:10px;padding:10px 12px;margin:10px 0}
+.warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:10px;padding:10px 12px;margin:10px 0}
+.svgbox{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:#fafafa}.svgbox svg{display:block;width:100%;min-width:760px;height:auto}
+ol{margin:6px 0;padding-left:22px}ol li{margin:2px 0;font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px;border:1px solid #0003}
+.board{page-break-after:always}
+#sheethead{display:none}
+@media print{body>.wrap>*:not(#out){display:none!important}.demo{display:none!important}#sheethead{display:block!important;margin-bottom:8px}.card{border:0;padding:0}.svgbox{overflow:visible}.svgbox svg{min-width:0}}
+</style>
+</head>
+<body>
+<div class="demo">PROTOTYPE of the Cutting Planner with sample data. Used to test the calculation before it is built into the live system.</div>
+<div class="wrap">
+<h1>KUNAMCROL MULTIBIZ ENTERPRISES</h1>
+<div class="mute">Cutting planner</div>
+
+<div class="card"><h2>1. Board</h2>
+<div class="g">
+ <div><label for="mode">Boards from</label><select id="mode"><option value="shop">Starlight De Price</option><option value="own">Customer's own boards</option></select></div>
+ <div><label for="unit">Units</label><select id="unit"><option value="mm">mm</option><option value="cm">cm</option><option value="in">inches</option><option value="ft">feet</option></select></div>
+ <div><label for="bl">Board length</label><input id="bl" type="number" step="any" min="0" inputmode="decimal"></div>
+ <div><label for="bw">Board width</label><input id="bw" type="number" step="any" min="0" inputmode="decimal"></div>
+ <div><label for="kerf">Saw cut width</label><input id="kerf" type="number" step="any" min="0" inputmode="decimal"></div>
+ <div><label for="trim">Edge trim (each side)</label><input id="trim" type="number" step="any" min="0" inputmode="decimal"></div>
+ <div id="supplyBox" hidden><label for="supply">Boards the customer brought</label><input id="supply" type="number" step="1" min="0" value="1"></div>
+</div>
+<div class="mute" style="margin-top:8px">Pieces can be turned 90 degrees. Sizes are rounded to the nearest millimetre.</div></div>
+
+<div class="card"><h2>2. Pieces wanted</h2>
+<div class="rows" id="rows"></div>
+<div class="acts"><button id="add">+ Add another size</button><button class="p" id="go">Plan the cuts</button></div></div>
+
+<div id="out"></div>
+</div>
+<script>
+(function (root) {
+'use strict';
+// Guillotine (edge-to-edge) cutting planner. All sizes are whole millimetres.
+const SORTS = {
+  area: (a, b) => b.l * b.w - a.l * a.w,
+  long: (a, b) => b.l - a.l || b.w - a.w,
+  short: (a, b) => b.w - a.w || b.l - a.l,
+  length: (a, b) => b.l - a.l || b.w - a.w,
+  width: (a, b) => b.w - a.w || b.l - a.l,
+};
+const FITS = ['baf', 'bssf', 'blsf'];
+const SPLITS = ['V', 'H', 'SLAS', 'LLAS'];
+const MAX_PIECES = 2000;
+
+function score(rule, r, pw, ph) {
+  const dw = r.w - pw, dh = r.h - ph;
+  if (rule === 'baf') return [r.w * r.h - pw * ph, Math.min(dw, dh)];
+  if (rule === 'bssf') return [Math.min(dw, dh), Math.max(dw, dh)];
+  return [Math.max(dw, dh), Math.min(dw, dh)];
+}
+const less = (a, b) => (a[0] !== b[0] ? a[0] < b[0] : a[1] < b[1]);
+
+function place(board, ri, it, o, k, split) {
+  const r = board.free.splice(ri, 1)[0];
+  const pw = o ? it.w : it.l, ph = o ? it.l : it.w;
+  board.pieces.push({ x: r.x, y: r.y, w: pw, h: ph, row: it.row });
+  const rw = r.w - pw, rh = r.h - ph;
+  let sp = split;
+  if (sp === 'SLAS') sp = rw <= rh ? 'H' : 'V';
+  else if (sp === 'LLAS') sp = rw <= rh ? 'V' : 'H';
+  const add = (x, y, w, h) => { if (w > 0 && h > 0) board.free.push({ x, y, w, h }); };
+  if (sp === 'V') {
+    if (rw > 0) { board.cuts.push({ dir: 'V', pos: r.x + pw, region: { x: r.x, y: r.y, w: r.w, h: r.h } }); add(r.x + pw + k, r.y, rw - k, r.h); }
+    if (rh > 0) { board.cuts.push({ dir: 'H', pos: r.y + ph, region: { x: r.x, y: r.y, w: pw, h: r.h } }); add(r.x, r.y + ph + k, pw, rh - k); }
+  } else {
+    if (rh > 0) { board.cuts.push({ dir: 'H', pos: r.y + ph, region: { x: r.x, y: r.y, w: r.w, h: r.h } }); add(r.x, r.y + ph + k, r.w, rh - k); }
+    if (rw > 0) { board.cuts.push({ dir: 'V', pos: r.x + pw, region: { x: r.x, y: r.y, w: r.w, h: ph } }); add(r.x + pw + k, r.y, rw - k, ph); }
+  }
+}
+
+function pack(items, UL, UW, k, sortKey, fit, split) {
+  const sorted = items.slice().sort((a, b) => SORTS[sortKey](a, b) || a.row - b.row || a.n - b.n);
+  const boards = [];
+  const best1 = (r, it) => {
+    let bo = null;
+    for (let o = 0; o < 2; o++) {
+      if (o && it.l === it.w) continue;
+      const pw = o ? it.w : it.l, ph = o ? it.l : it.w;
+      if (pw > r.w || ph > r.h) continue;
+      const s = score(fit, r, pw, ph);
+      if (!bo || less(s, bo.s)) bo = { o, s };
+    }
+    return bo;
+  };
+  for (const it of sorted) {
+    let best = null;
+    for (let b = 0; b < boards.length; b++) {
+      const fr = boards[b].free;
+      for (let i = 0; i < fr.length; i++) {
+        const c = best1(fr[i], it);
+        if (c && (!best || less(c.s, best.s))) best = { b, i, o: c.o, s: c.s };
+      }
+    }
+    if (!best) {
+      const nb = { free: [{ x: 0, y: 0, w: UL, h: UW }], pieces: [], cuts: [] };
+      boards.push(nb);
+      const c = best1(nb.free[0], it);
+      best = { b: boards.length - 1, i: 0, o: c.o };
+    }
+    place(boards[best.b], best.i, it, best.o, k, split);
+  }
+  return boards;
+}
+
+function plan(opts) {
+  const errors = [];
+  const pos = (n) => Number.isInteger(n) && n > 0;
+  const { boardL, boardW } = opts;
+  const kerf = opts.kerf === undefined ? 3 : opts.kerf;
+  const trim = opts.trim === undefined ? 0 : opts.trim;
+  if (!pos(boardL) || !pos(boardW)) errors.push('Board length and width must be whole numbers above zero.');
+  if (!Number.isInteger(kerf) || kerf < 0) errors.push('Saw cut width must be zero or more.');
+  if (!Number.isInteger(trim) || trim < 0) errors.push('Trim must be zero or more.');
+  const pieces = opts.pieces || [];
+  if (!pieces.length) errors.push('Add at least one piece.');
+  const UL = boardL - 2 * trim, UW = boardW - 2 * trim;
+  if (!errors.length && (UL <= 0 || UW <= 0)) errors.push('Trim is larger than the board.');
+  let total = 0;
+  pieces.forEach((p, i) => {
+    if (!pos(p.l) || !pos(p.w) || !pos(p.qty)) { errors.push('Piece ' + (i + 1) + ': length, width and quantity must be whole numbers above zero.'); return; }
+    total += p.qty;
+    if (!errors.length && !((p.l <= UL && p.w <= UW) || (p.w <= UL && p.l <= UW)))
+      errors.push('Piece ' + (i + 1) + ' (' + p.l + ' × ' + p.w + ' mm) is larger than the board.');
+  });
+  if (total > MAX_PIECES) errors.push('Too many pieces (the limit is ' + MAX_PIECES + ').');
+  if (errors.length) return { ok: false, errors };
+
+  const items = [];
+  pieces.forEach((p, row) => { for (let n = 0; n < p.qty; n++) items.push({ row, n, l: Math.max(p.l, p.w), w: Math.min(p.l, p.w) }); });
+
+  let best = null, idx = 0;
+  for (const s of Object.keys(SORTS)) for (const f of FITS) for (const sp of SPLITS) {
+    const boards = pack(items, UL, UW, kerf, s, f, sp);
+    let maxFree = 0, cuts = 0;
+    boards.forEach((b) => { cuts += b.cuts.length; b.free.forEach((r) => { maxFree = Math.max(maxFree, r.w * r.h); }); });
+    const key = [boards.length, -maxFree, cuts, idx++];
+    if (!best || cmp(key, best.key) < 0) best = { key, boards, strategy: s + '/' + f + '/' + sp };
+  }
+  const boards = best.boards.map((b) => ({
+    pieces: b.pieces, cuts: b.cuts, leftovers: b.free,
+    offcuts: b.free.filter((r) => Math.min(r.w, r.h) >= 100),
+  }));
+  const used = items.reduce((a, it) => a + it.l * it.w, 0);
+  const totalArea = boards.length * boardL * boardW;
+  return {
+    ok: true, boards, boardL, boardW, kerf, trim, UL, UW, strategy: best.strategy,
+    totalPieces: items.length, boardsNeeded: boards.length,
+    wastePct: Math.round((1 - used / totalArea) * 1000) / 10,
+    totalCuts: boards.reduce((a, b) => a + b.cuts.length, 0),
+    minBoardsByArea: Math.ceil(used / (UL * UW)),
+  };
+}
+function cmp(a, b) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; }
+
+// Independent safety check of a finished plan. Returns a list of problems (empty = fine).
+function check(res, opts) {
+  const bad = [], k = res.kerf;
+  const want = {};
+  opts.pieces.forEach((p, row) => { const key = row + ':' + Math.max(p.l, p.w) + 'x' + Math.min(p.l, p.w); want[key] = (want[key] || 0) + p.qty; });
+  const got = {};
+  res.boards.forEach((b, bi) => {
+    b.pieces.forEach((p) => {
+      const key = p.row + ':' + Math.max(p.w, p.h) + 'x' + Math.min(p.w, p.h); got[key] = (got[key] || 0) + 1;
+      if (p.x < 0 || p.y < 0 || p.x + p.w > res.UL || p.y + p.h > res.UW) bad.push('board ' + bi + ': piece outside board');
+    });
+    for (let i = 0; i < b.pieces.length; i++) for (let j = i + 1; j < b.pieces.length; j++) {
+      const a = b.pieces[i], c = b.pieces[j];
+      const sepX = a.x + a.w + k <= c.x || c.x + c.w + k <= a.x;
+      const sepY = a.y + a.h + k <= c.y || c.y + c.h + k <= a.y;
+      if (!sepX && !sepY) bad.push('board ' + bi + ': pieces overlap or are closer than the saw cut');
+    }
+    b.cuts.forEach((c) => {
+      const w = Math.max(k, 0);
+      b.pieces.forEach((p) => {
+        if (c.dir === 'V') { if (p.x < c.pos + w && p.x + p.w > c.pos && p.y < c.region.y + c.region.h && p.y + p.h > c.region.y) bad.push('board ' + bi + ': a cut runs through a piece'); }
+        else if (p.y < c.pos + w && p.y + p.h > c.pos && p.x < c.region.x + c.region.w && p.x + p.w > c.region.x) bad.push('board ' + bi + ': a cut runs through a piece');
+      });
+    });
+    b.leftovers.forEach((r) => b.pieces.forEach((p) => {
+      if (r.x < p.x + p.w && r.x + r.w > p.x && r.y < p.y + p.h && r.y + r.h > p.y) bad.push('board ' + bi + ': leftover overlaps a piece');
+    }));
+  });
+  Object.keys(want).forEach((key) => { if (want[key] !== got[key]) bad.push('piece count wrong for ' + key); });
+  Object.keys(got).forEach((key) => { if (!want[key]) bad.push('unexpected piece ' + key); });
+  return bad;
+}
+
+const api = { plan, check, MAX_PIECES };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Planner = api;
+})(this);
+
+const F={mm:1,cm:10,in:25.4,ft:304.8};
+const $=id=>document.getElementById(id);
+let unit='mm';
+const num=v=>Math.round(v*100)/100;
+const toMm=v=>Math.round(parseFloat(v)*F[unit]);
+const fmt=mm=>String(num(mm/F[unit]));
+function addRow(l='',w='',q=''){
+  const d=document.createElement('div');d.className='prow';
+  d.innerHTML=`<div><label>Length</label><input class="pl" type="number" step="any" min="0" inputmode="decimal" value="${l}"></div><div><label>Width</label><input class="pw" type="number" step="any" min="0" inputmode="decimal" value="${w}"></div><div><label>How many</label><input class="pq" type="number" step="1" min="1" inputmode="numeric" value="${q}"></div><button class="x drop" type="button">Remove</button>`;
+  $('rows').append(d);
+}
+function setBoardDefaults(){$('bl').value=fmt(2440);$('bw').value=fmt(1220);$('kerf').value=fmt(3);$('trim').value=fmt(0)}
+function esc(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function run(){
+  const out=$('out');
+  const g=id=>$(id).value.trim();
+  const opts={boardL:toMm(g('bl')),boardW:toMm(g('bw')),kerf:g('kerf')===''?3:toMm(g('kerf')),trim:g('trim')===''?0:toMm(g('trim')),pieces:[]};
+  document.querySelectorAll('.prow').forEach(r=>{
+    const l=r.querySelector('.pl').value,w=r.querySelector('.pw').value,q=r.querySelector('.pq').value;
+    if(l===''&&w===''&&q==='')return;
+    opts.pieces.push({l:toMm(l),w:toMm(w),qty:Number(q)});
+  });
+  const res=Planner.plan(opts);
+  if(!res.ok){out.innerHTML=`<div class="err"><b>Please fix this first</b><ul>${res.errors.map(e=>'<li>'+esc(e.replace(/\((\d+) × (\d+) mm\)/,(m,a,b)=>'('+fmt(+a)+' × '+fmt(+b)+' '+unit+')'))+'</li>').join('')}</ul></div>`;return}
+  const labels=opts.pieces.map((p,i)=>String.fromCharCode(65+i%26)+(i>=26?Math.floor(i/26):''));
+  const hue=i=>`hsl(${(i*67+20)%360} 70% 86%)`;
+  let html=`<div id="sheethead"><h2>KUNAMCROL MULTIBIZ ENTERPRISES: Cutting sheet</h2></div><h2>3. Result</h2>`;
+  const own=$('mode').value==='own', supplied=own?Math.max(0,parseInt($('supply').value||'0',10)):null;
+  html+=`<div class="stats"><div class="card"><span class="mute">Boards needed</span><b>${res.boardsNeeded}</b></div><div class="card"><span class="mute">Pieces</span><b>${res.totalPieces}</b></div><div class="card"><span class="mute">Waste (offcuts, saw cuts, trim)</span><b>${res.wastePct}%</b></div><div class="card"><span class="mute">Cuts</span><b>${res.totalCuts}</b></div></div>`;
+  if(own){
+    if(supplied>=res.boardsNeeded)html+=`<div class="card">Customer brought ${supplied} board(s). That is enough.</div>`;
+    else{
+      const miss={};res.boards.slice(supplied).forEach(b=>b.pieces.forEach(p=>miss[p.row]=(miss[p.row]||0)+1));
+      html+=`<div class="warn"><b>Not enough boards.</b> The customer brought ${supplied} but ${res.boardsNeeded} are needed, so <b>${res.boardsNeeded-supplied} more</b> would have to be bought. Pieces not covered: ${Object.keys(miss).map(r=>miss[r]+' × '+labels[r]).join(', ')}. In the live system, extra boards are sold by Starlight De Price on a separate receipt.</div>`;
+    }
+  }
+  html+=`<div class="card"><h3 style="margin-top:0">Pieces</h3><table><tr><th></th><th>Size (${unit})</th><th>How many</th></tr>${opts.pieces.map((p,i)=>`<tr><td><span class="sw" style="background:${hue(i)}"></span><b>${labels[i]}</b></td><td>${fmt(p.l)} × ${fmt(p.w)}</td><td>${p.qty}</td></tr>`).join('')}</table>
+  <div class="mute" style="margin-top:8px">Board ${fmt(res.boardL)} × ${fmt(res.boardW)} ${unit}, saw cut ${fmt(res.kerf)} ${unit}${res.trim?', trim '+fmt(res.trim)+' '+unit:''}. This is a good plan found by trying many layouts, not a proven best one. The area of the pieces alone needs at least ${res.minBoardsByArea} board(s).</div></div>`;
+  const showNums=true;
+  res.boards.forEach((b,bi)=>{
+    const L=res.boardL,W=res.boardW,T=res.trim,m=Math.round(L/18);
+    const rr=Math.round(L/90), fs0=L/40;
+    let s=`<svg viewBox="${-m} ${-m} ${L+2*m} ${W+2*m}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cutting diagram for board ${bi+1}" font-family="system-ui,sans-serif">
+    <defs><pattern id="h${bi}" width="${L/60}" height="${L/60}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="${L/60}" height="${L/60}" fill="#f1f3f6"/><line x1="0" y1="0" x2="0" y2="${L/60}" stroke="#c9ced8" stroke-width="${L/700}"/></pattern></defs>
+    <rect x="0" y="0" width="${L}" height="${W}" fill="#e8dcc8" stroke="#1f2430" stroke-width="${L/500}"/>
+    <rect x="${T}" y="${T}" width="${res.UL}" height="${res.UW}" fill="#fff"/>`;
+    b.leftovers.forEach(r=>{
+      s+=`<rect x="${T+r.x}" y="${T+r.y}" width="${r.w}" height="${r.h}" fill="url(#h${bi})" stroke="#9aa1b0" stroke-width="${L/900}" stroke-dasharray="${L/150} ${L/200}"/>`;
+      const label=fmt(r.w)+'×'+fmt(r.h),fs=Math.min(r.w*0.9/(label.length*0.58),r.h*0.42,fs0*0.85);
+      if(fs>=L/110&&Math.min(r.w,r.h)>=100)s+=`<text x="${T+r.x+r.w/2}" y="${T+r.y+r.h/2+fs*0.35}" font-size="${fs}" text-anchor="middle" fill="#6b7280">${label}</text>`;
+    });
+    b.pieces.forEach(p=>{
+      const x=T+p.x,y=T+p.y;
+      s+=`<rect x="${x}" y="${y}" width="${p.w}" height="${p.h}" fill="${hue(p.row)}" stroke="#1f2430" stroke-width="${L/700}"/>`;
+      const label=fmt(p.w)+'×'+fmt(p.h),fs=Math.min(p.w*0.9/(label.length*0.58),p.h*0.4,fs0);
+      if(fs>=L/105){
+        s+=`<text x="${x+p.w/2}" y="${y+p.h/2+fs*0.35}" font-size="${fs}" text-anchor="middle" fill="#1f2430">${label}</text>`;
+        if(p.h>fs*3)s+=`<text x="${x+fs*0.35}" y="${y+fs*0.95}" font-size="${fs*0.85}" font-weight="700" fill="#1f2430">${labels[p.row]}</text>`;
+      }else if(Math.min(p.w,p.h)>=L/95)s+=`<text x="${x+p.w/2}" y="${y+p.h/2+L/160}" font-size="${Math.min(p.w,p.h)*0.55}" font-weight="700" text-anchor="middle" fill="#1f2430">${labels[p.row]}</text>`;
+    });
+    b.cuts.forEach((c,ci)=>{
+      const kw=Math.max(res.kerf,L/600);
+      if(c.dir==='V'){const x=T+c.pos,y0=T+c.region.y;s+=`<rect x="${x}" y="${y0}" width="${kw}" height="${c.region.h}" fill="#dc2626" opacity=".85"/>`;if(showNums)s+=`<circle cx="${x+kw/2}" cy="${y0+rr*1.1}" r="${rr}" fill="#dc2626"/><text x="${x+kw/2}" y="${y0+rr*1.1+rr*0.38}" font-size="${rr*1.05}" text-anchor="middle" fill="#fff" font-weight="700">${ci+1}</text>`}
+      else{const y=T+c.pos,x0=T+c.region.x;s+=`<rect x="${x0}" y="${y}" width="${c.region.w}" height="${kw}" fill="#dc2626" opacity=".85"/>`;if(showNums)s+=`<circle cx="${x0+rr*1.1}" cy="${y+kw/2}" r="${rr}" fill="#dc2626"/><text x="${x0+rr*1.1}" y="${y+kw/2+rr*0.38}" font-size="${rr*1.05}" text-anchor="middle" fill="#fff" font-weight="700">${ci+1}</text>`}
+    });
+    s+=`<text x="${L/2}" y="${-m*0.3}" font-size="${m*0.55}" text-anchor="middle" fill="#1f2430">${fmt(L)} ${unit}</text>
+    <text transform="translate(${-m*0.3},${W/2}) rotate(-90)" font-size="${m*0.55}" text-anchor="middle" fill="#1f2430">${fmt(W)} ${unit}</text></svg>`;
+    const whole=r=>r.x===0&&r.y===0&&r.w===res.UL&&r.h===res.UW;
+    const cutText=b.cuts.map((c,ci)=>{
+      const area=whole(c.region)?'whole board':`area from the left ${fmt(T+c.region.x)} to ${fmt(T+c.region.x+c.region.w)}, from the top ${fmt(T+c.region.y)} to ${fmt(T+c.region.y+c.region.h)}`;
+      return c.dir==='V'?`<li><b>Cut ${ci+1}:</b> vertical line ${fmt(T+c.pos)} ${unit} from the left edge, across the ${area}.</li>`:`<li><b>Cut ${ci+1}:</b> horizontal line ${fmt(T+c.pos)} ${unit} from the top edge, across the ${area}.</li>`}).join('');
+    const counts={};b.pieces.forEach(p=>counts[p.row]=(counts[p.row]||0)+1);
+    html+=`<div class="card board"><h3 style="margin-top:0">Board ${bi+1} of ${res.boardsNeeded}${own&&bi>=supplied?' <span style="color:var(--bad)">(customer must buy this board)</span>':''}</h3>
+    <div class="mute">On this board: ${Object.keys(counts).map(r=>counts[r]+' × '+labels[r]).join(', ')}. Red lines are saw cuts and shaded areas are leftovers.</div>
+    <div class="svgbox">${s}</div>
+    <h3>Cutting order</h3><ol>${cutText||'<li>No cuts needed.</li>'}</ol>
+    <h3>Offcuts worth keeping (100 mm or more each way)</h3>${b.offcuts.length?'<ul>'+b.offcuts.map(r=>`<li>${fmt(r.w)} × ${fmt(r.h)} ${unit}</li>`).join('')+'</ul>':'<div class="mute">None.</div>'}</div>`;
+  });
+  html+=`<div class="acts"><button class="p" onclick="window.print()">Print cutting sheets</button></div>`;
+  out.innerHTML=html;
+}
+addRow(400,400,12);addRow(300,300,13);setBoardDefaults();
+$('add').onclick=()=>addRow();
+$('go').onclick=run;
+$('rows').onclick=e=>{if(e.target.classList.contains('drop')){if(document.querySelectorAll('.prow').length>1)e.target.closest('.prow').remove()}};
+$('mode').onchange=()=>{$('supplyBox').hidden=$('mode').value!=='own'};
+$('unit').onchange=()=>{
+  const old=F[unit],nw=F[$('unit').value];
+  ['bl','bw','kerf','trim','.pl','.pw'].forEach(id=>{
+    const els=id[0]=='.'?document.querySelectorAll(id):[$(id)];
+    els.forEach(el=>{if(el.value!=='')el.value=num(parseFloat(el.value)*old/nw)});
+  });
+  unit=$('unit').value;
+};
+run();
+</script>
+</body>
+</html>

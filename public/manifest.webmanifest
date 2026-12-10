@@ -1,0 +1,9 @@
+{
+  "name": "KUNAMCROL MULTIBIZ ENTERPRISES",
+  "short_name": "KUNAMCROL",
+  "start_url": "/jobs",
+  "display": "standalone",
+  "background_color": "#F7F8FA",
+  "theme_color": "#0F62FE",
+  "icons": []
+}
