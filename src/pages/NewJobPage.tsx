@@ -6,6 +6,7 @@ import { useOffline } from "@/context/OfflineContext";
 import { generateTempOfflineRef } from "@/lib/offlineDb";
 import { supabase } from "@/lib/supabase";
 import {
+  calculateEdgeBandingMeters,
   formatFromMm,
   formatNairaFromKobo,
   nairaToKobo,
@@ -17,6 +18,7 @@ import { calculateJobTotals } from "@/lib/moneyRules";
 import { plan, type GrainDirection, type PlanResult } from "@/lib/planner";
 import type { BoardSource, Customer, UnitType } from "@/types/database";
 import { BoardDiagramSvg, pieceHue } from "@/components/cutting/BoardDiagramSvg";
+import { EdgeBandingBox } from "@/components/cutting/EdgeBandingBox";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -157,7 +159,7 @@ export function NewJobPage() {
 
   const runPlanner = (): PlanResult => {
     const sawKerfMm = kerf.trim() === "" ? 3 : toWholeMm(parseFloat(kerf), unit);
-    const tapeSpaceMm = Math.max(
+    const tapeDeductMm = Math.max(
       0,
       edgeTape.trim() === "" ? 0 : toWholeMm(parseFloat(edgeTape), unit)
     );
@@ -167,11 +169,11 @@ export function NewJobPage() {
       kerf: sawKerfMm,
       trim: trim.trim() === "" ? 0 : toWholeMm(parseFloat(trim), unit),
       pieces: rows.map((r) => {
-        const extraL = (r.tapeLeft ? tapeSpaceMm : 0) + (r.tapeRight ? tapeSpaceMm : 0);
-        const extraW = (r.tapeTop ? tapeSpaceMm : 0) + (r.tapeBottom ? tapeSpaceMm : 0);
+        const deductL = (r.tapeLeft ? tapeDeductMm : 0) + (r.tapeRight ? tapeDeductMm : 0);
+        const deductW = (r.tapeTop ? tapeDeductMm : 0) + (r.tapeBottom ? tapeDeductMm : 0);
         return {
-          l: toWholeMm(parseFloat(r.length), unit) + extraL,
-          w: toWholeMm(parseFloat(r.width), unit) + extraW,
+          l: Math.max(1, toWholeMm(parseFloat(r.length), unit) - deductL),
+          w: Math.max(1, toWholeMm(parseFloat(r.width), unit) - deductW),
           qty: Number(r.qty),
           grain: r.grain === "follow" ? grainDirection : r.grain,
         };
@@ -180,6 +182,22 @@ export function NewJobPage() {
     setPlanResult(res);
     return res;
   };
+
+  const edgeBandingMeters = useMemo(
+    () =>
+      calculateEdgeBandingMeters(
+        rows.map((r) => ({
+          lengthMm: toWholeMm(parseFloat(r.length || "0"), unit) || 0,
+          widthMm: toWholeMm(parseFloat(r.width || "0"), unit) || 0,
+          quantity: Number(r.qty) || 0,
+          tapeTop: r.tapeTop,
+          tapeBottom: r.tapeBottom,
+          tapeLeft: r.tapeLeft,
+          tapeRight: r.tapeRight,
+        }))
+      ),
+    [rows, unit]
+  );
 
   const totals = useMemo(() => {
     try {
@@ -404,11 +422,11 @@ export function NewJobPage() {
               </div>
               <Input label={`Board Length (${unit})`} type="number" step="any" value={boardL} onChange={(e) => setBoardL(e.target.value)} />
               <Input label={`Board Width (${unit})`} type="number" step="any" value={boardW} onChange={(e) => setBoardW(e.target.value)} />
-              <Input label={`Saw Cut (${unit})`} type="number" step="any" value={kerf} onChange={(e) => setKerf(e.target.value)} />
-              <Input label={`Edge Banding Space (${unit})`} type="number" step="any" min="0" value={edgeTape} onChange={(e) => setEdgeTape(e.target.value)} />
+              <Input label={`Saw Cut / Kerf (${unit})`} type="number" step="any" value={kerf} onChange={(e) => setKerf(e.target.value)} />
+              <Input label={`Tape Thickness Deduct (${unit})`} type="number" step="any" min="0" value={edgeTape} onChange={(e) => setEdgeTape(e.target.value)} />
               <Input label={`Edge Trim (${unit})`} type="number" step="any" value={trim} onChange={(e) => setTrim(e.target.value)} />
               <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-[#5A6475]">Grain Direction</label>
+                <label className="text-xs font-medium text-[#5A6475]">Board Grain Direction</label>
                 <select
                   aria-label="Grain Direction"
                   value={grainDirection}
@@ -416,8 +434,8 @@ export function NewJobPage() {
                   className="min-h-12 rounded-lg border border-[#DFE3EA] bg-white px-3 text-sm"
                 >
                   <option value="none">No grain (Rotate 90°)</option>
-                  <option value="along_length">Along Length (Locked)</option>
-                  <option value="along_width">Along Width (Locked)</option>
+                  <option value="along_length">Horizontal → (Along Length)</option>
+                  <option value="along_width">Vertical ↓ (Along Width)</option>
                 </select>
               </div>
             </div>
@@ -496,85 +514,19 @@ export function NewJobPage() {
                     <Input label="Qty" type="number" min="1" value={r.qty} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, qty: e.target.value } : x)))} />
                     <Input label="Price Each (₦)" type="number" min="0" value={r.priceNaira} onChange={(e) => setRows((p) => p.map((x) => (x.id === r.id ? { ...x, priceNaira: e.target.value } : x)))} />
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                    <span className="font-medium text-[#5A6475]">Edge Banding:</span>
-                    {(
-                      [
-                        ["tapeTop", "Top"],
-                        ["tapeBottom", "Bottom"],
-                        ["tapeLeft", "Left"],
-                        ["tapeRight", "Right"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() =>
-                          setRows((p) =>
-                            p.map((x) => (x.id === r.id ? { ...x, [key]: !x[key] } : x))
-                          )
-                        }
-                        className={`rounded-md border px-2 py-1 font-semibold cursor-pointer ${
-                          r[key]
-                            ? "border-[#0F62FE] bg-[#EDF4FF] text-[#0F62FE]"
-                            : "border-[#DFE3EA] bg-white text-[#5A6475]"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRows((p) =>
-                          p.map((x) =>
-                            x.id === r.id
-                              ? { ...x, tapeTop: true, tapeBottom: true, tapeLeft: false, tapeRight: false }
-                              : x
-                          )
-                        )
+                  <div className="space-y-1.5 pt-1">
+                    <span className="block text-[11px] font-medium text-[#5A6475]">
+                      Edge Banding (Click edges: Top, Bottom, Left, Right)
+                    </span>
+                    <EdgeBandingBox
+                      top={r.tapeTop}
+                      bottom={r.tapeBottom}
+                      left={r.tapeLeft}
+                      right={r.tapeRight}
+                      onChange={(next) =>
+                        setRows((p) => p.map((x) => (x.id === r.id ? { ...x, ...next } : x)))
                       }
-                      className="rounded-md border border-[#DFE3EA] bg-white px-2 py-1 font-medium text-[#5A6475] hover:text-[#0F62FE] cursor-pointer"
-                    >
-                      Length (T+B)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRows((p) =>
-                          p.map((x) =>
-                            x.id === r.id
-                              ? { ...x, tapeTop: false, tapeBottom: false, tapeLeft: true, tapeRight: true }
-                              : x
-                          )
-                        )
-                      }
-                      className="rounded-md border border-[#DFE3EA] bg-white px-2 py-1 font-medium text-[#5A6475] hover:text-[#0F62FE] cursor-pointer"
-                    >
-                      Width (L+R)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const allOn = r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight;
-                        setRows((p) =>
-                          p.map((x) =>
-                            x.id === r.id
-                              ? {
-                                  ...x,
-                                  tapeTop: !allOn,
-                                  tapeBottom: !allOn,
-                                  tapeLeft: !allOn,
-                                  tapeRight: !allOn,
-                                }
-                              : x
-                          )
-                        );
-                      }}
-                      className="ml-auto text-[11px] font-semibold text-[#0F62FE] hover:underline cursor-pointer"
-                    >
-                      {r.tapeTop && r.tapeBottom && r.tapeLeft && r.tapeRight ? "Clear" : "All 4"}
-                    </button>
+                    />
                   </div>
                   <div className="flex items-center gap-2 pt-1 text-[11px]">
                     <span className="font-medium text-[#5A6475]">Grain:</span>
@@ -594,8 +546,8 @@ export function NewJobPage() {
                     >
                       <option value="follow">Follow Board</option>
                       <option value="none">No grain (Rotate)</option>
-                      <option value="along_length">Along Length</option>
-                      <option value="along_width">Along Width</option>
+                      <option value="along_length">Horizontal → (Length)</option>
+                      <option value="along_width">Vertical ↓ (Width)</option>
                     </select>
                   </div>
                 </div>
@@ -656,11 +608,12 @@ export function NewJobPage() {
             </Card>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <Card><div className="text-xs text-[#5A6475]">Boards Needed</div><div className="font-mono-tabular text-xl font-bold">{planResult.boardsNeeded}</div></Card>
                 <Card><div className="text-xs text-[#5A6475]">Total Pieces</div><div className="font-mono-tabular text-xl font-bold">{planResult.totalPieces}</div></Card>
                 <Card><div className="text-xs text-[#5A6475]">Waste</div><div className="font-mono-tabular text-xl font-bold">{planResult.wastePct}%</div></Card>
                 <Card><div className="text-xs text-[#5A6475]">Total Cuts</div><div className="font-mono-tabular text-xl font-bold">{planResult.totalCuts}</div></Card>
+                <Card><div className="text-xs text-[#5A6475]">Edge Banding</div><div className="font-mono-tabular text-xl font-bold text-[#0F62FE]">{edgeBandingMeters} m</div></Card>
               </div>
 
               {suppliedCount !== null && suppliedCount < planResult.boardsNeeded ? (

@@ -1,4 +1,4 @@
-import { formatFromMm, formatLagosDateTime, formatNairaFromKobo } from "@/lib/format";
+import { calculateEdgeBandingMeters, formatFromMm, formatLagosDateTime, formatNairaFromKobo } from "@/lib/format";
 import type { AppSettings, JobDetail } from "@/types/database";
 
 export type PrintPaperSize = "a4" | "80mm" | "58mm";
@@ -22,6 +22,17 @@ export function ReceiptDocument({
 }) {
   const isQuote = !job.receipt_number;
   const confirmedPayments = job.payments.filter((p) => p.status === "confirmed");
+  const bandingMeters = calculateEdgeBandingMeters(
+    job.pieces.map((p) => ({
+      lengthMm: p.length_mm,
+      widthMm: p.width_mm,
+      quantity: p.quantity,
+      tapeTop: p.tape_top,
+      tapeBottom: p.tape_bottom,
+      tapeLeft: p.tape_left,
+      tapeRight: p.tape_right,
+    }))
+  );
 
   return (
     <div
@@ -55,8 +66,11 @@ export function ReceiptDocument({
           Board: {job.board_name} — {job.board_colour}
           {job.thickness ? ` (${job.thickness})` : ""}
         </div>
-        {job.edge_banding_note ? (
-          <div>Edge Banding: {job.edge_banding_note}</div>
+        {job.edge_banding_note || bandingMeters > 0 ? (
+          <div>
+            Edge Banding: {bandingMeters > 0 ? `${bandingMeters} m` : ""}
+            {job.edge_banding_note ? ` (${job.edge_banding_note})` : ""}
+          </div>
         ) : null}
         {job.grain_direction && job.grain_direction !== "none" ? (
           <div>

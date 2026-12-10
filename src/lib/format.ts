@@ -45,3 +45,26 @@ export function formatLagosDateTime(iso: string): string {
 export function pieceIndexToLetter(i: number): string {
   return String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : "");
 }
+
+export function calculateEdgeBandingMeters(
+  pieces: Array<{
+    lengthMm: number;
+    widthMm: number;
+    quantity: number;
+    tapeTop?: boolean;
+    tapeBottom?: boolean;
+    tapeLeft?: boolean;
+    tapeRight?: boolean;
+  }>
+): number {
+  let totalMm = 0;
+  for (const p of pieces) {
+    if (!Number.isFinite(p.lengthMm) || !Number.isFinite(p.widthMm) || !Number.isFinite(p.quantity)) {
+      continue;
+    }
+    const lenSides = (p.tapeTop ? 1 : 0) + (p.tapeBottom ? 1 : 0);
+    const widSides = (p.tapeLeft ? 1 : 0) + (p.tapeRight ? 1 : 0);
+    totalMm += (lenSides * p.lengthMm + widSides * p.widthMm) * p.quantity;
+  }
+  return Math.round((totalMm / 1000) * 100) / 100;
+}

@@ -1,4 +1,4 @@
-import { formatFromMm, pieceIndexToLetter } from "@/lib/format";
+import { calculateEdgeBandingMeters, formatFromMm, pieceIndexToLetter } from "@/lib/format";
 import type { JobDetail } from "@/types/database";
 import { BoardDiagramSvg } from "@/components/cutting/BoardDiagramSvg";
 import type { PrintPaperSize } from "./ReceiptDocument";
@@ -35,6 +35,17 @@ export function CuttingSheetDocument({
 }) {
   const UL = job.board_length_mm - 2 * job.trim_mm;
   const UW = job.board_width_mm - 2 * job.trim_mm;
+  const bandingMeters = calculateEdgeBandingMeters(
+    job.pieces.map((p) => ({
+      lengthMm: p.length_mm,
+      widthMm: p.width_mm,
+      quantity: p.quantity,
+      tapeTop: p.tape_top,
+      tapeBottom: p.tape_bottom,
+      tapeLeft: p.tape_left,
+      tapeRight: p.tape_right,
+    }))
+  );
 
   return (
     <div
@@ -61,9 +72,10 @@ export function CuttingSheetDocument({
           <div>
             Saw cut: {formatFromMm(job.kerf_mm, job.unit)} {job.unit}
             {(job.edge_tape_mm ?? 0) > 0
-              ? ` • Edge banding space: ${formatFromMm(job.edge_tape_mm ?? 0, job.unit)} ${job.unit}`
+              ? ` • Tape deduct: ${formatFromMm(job.edge_tape_mm ?? 0, job.unit)} ${job.unit}`
               : ""}
-            {job.edge_banding_note ? ` • Banding: ${job.edge_banding_note}` : ""}
+            {bandingMeters > 0 ? ` • Total edge banding: ${bandingMeters} m` : ""}
+            {job.edge_banding_note ? ` (${job.edge_banding_note})` : ""}
           </div>
           <div>
             Grain direction:{" "}

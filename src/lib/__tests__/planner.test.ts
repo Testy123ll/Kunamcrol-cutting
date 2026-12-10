@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { check, MAX_PIECES, plan } from "@/lib/planner";
-import { formatFromMm, toWholeMm } from "@/lib/format";
+import { calculateEdgeBandingMeters, formatFromMm, toWholeMm } from "@/lib/format";
 import { calculateJobTotals } from "@/lib/moneyRules";
 
 describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
@@ -154,5 +154,21 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
     if (!allowed.ok) return;
     expect(allowed.boards[0].pieces[0].w).toBe(2000);
     expect(allowed.boards[0].pieces[0].h).toBe(500);
+  });
+
+  it("calculates total edge banding linear meters accurately", () => {
+    const meters = calculateEdgeBandingMeters([
+      {
+        lengthMm: 600,
+        widthMm: 400,
+        quantity: 2,
+        tapeTop: true,
+        tapeBottom: false,
+        tapeLeft: true,
+        tapeRight: true,
+      },
+    ]);
+    // (600 + 400 + 400) * 2 = 2800 mm = 2.8 m
+    expect(meters).toBe(2.8);
   });
 });
