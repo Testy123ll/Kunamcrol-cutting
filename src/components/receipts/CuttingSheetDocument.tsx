@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { calculateEdgeBandingMeters, formatFromMm, pieceIndexToLetter } from "@/lib/format";
-import { groupBoardsByLayout, groupIdenticalCuts } from "@/lib/planner";
+import { groupBoardsByLayout, groupIdenticalCuts, plan } from "@/lib/planner";
 import type { JobDetail } from "@/types/database";
 import { BoardDiagramSvg } from "@/components/cutting/BoardDiagramSvg";
 import type { PrintPaperSize } from "./ReceiptDocument";
@@ -36,7 +36,41 @@ export function CuttingSheetDocument({
   paperSize: PrintPaperSize;
 }) {
   const [groupIdentical, setGroupIdentical] = useState(true);
-  const layoutGroups = groupBoardsByLayout(job.boards);
+  const resolvedBoards = useMemo(() => {
+    const hasEmptyPlacements = job.boards.some((b) => !b.placements || b.placements.length === 0);
+    if (!hasEmptyPlacements || job.pieces.length === 0) return job.boards;
+    const tapeDeductMm = Math.max(0, job.edge_tape_mm ?? 0);
+    const recomputed = plan({
+      boardL: job.board_length_mm,
+      boardW: job.board_width_mm,
+      kerf: job.kerf_mm,
+      trim: job.trim_mm,
+      minOffcutMm: job.min_offcut_mm ?? 100,
+      pieces: job.pieces.map((p) => {
+        const deductL = (p.tape_left ? tapeDeductMm : 0) + (p.tape_right ? tapeDeductMm : 0);
+        const deductW = (p.tape_top ? tapeDeductMm : 0) + (p.tape_bottom ? tapeDeductMm : 0);
+        return {
+          l: Math.max(1, p.length_mm - deductL),
+          w: Math.max(1, p.width_mm - deductW),
+          qty: p.quantity,
+          grain: p.grain_direction ?? job.grain_direction ?? "none",
+          label: p.label || undefined,
+        };
+      }),
+    });
+    if (!recomputed.ok) return job.boards;
+    return recomputed.boards.map((rb, idx) => ({
+      board_index: idx + 1,
+      boardL: rb.boardL,
+      boardW: rb.boardW,
+      placements: rb.pieces,
+      cuts: rb.cuts,
+      leftovers: rb.leftovers,
+      offcuts: rb.offcuts,
+    }));
+  }, [job]);
+
+  const layoutGroups = groupBoardsByLayout(resolvedBoards);
   const bandingMeters = calculateEdgeBandingMeters(
     job.pieces.map((p) => ({
       lengthMm: p.length_mm,
@@ -122,11 +156,11 @@ export function CuttingSheetDocument({
 
       <div className="no-print flex items-center justify-between gap-2">
         <span className="text-xs text-[#5A6475]">
-          {layoutGroups.length < job.boards.length
-            ? `${job.boards.length} boards grouped into ${layoutGroups.length} unique cut layout(s).`
-            : `${job.boards.length} unique board layout(s).`}
+          {layoutGroups.length < resolvedBoards.length
+            ? `${resolvedBoards.length} boards grouped into ${layoutGroups.length} unique cut layout(s).`
+            : `${resolvedBoards.length} unique board layout(s).`}
         </span>
-        {layoutGroups.length < job.boards.length ? (
+        {layoutGroups.length < resolvedBoards.length ? (
           <button
             type="button"
             onClick={() => setGroupIdentical((v) => !v)}
@@ -145,7 +179,7 @@ export function CuttingSheetDocument({
                 ? `Boards ${g.boardNumbers.join(", ")} (×${g.count} identical layouts)`
                 : `Board ${g.boardNumbers[0]} of ${job.boards_needed}`,
           }))
-        : job.boards.map((b) => ({
+        : resolvedBoards.map((b) => ({
             board: b,
             title: `Board ${b.board_index} of ${job.boards_needed}`,
           }))
