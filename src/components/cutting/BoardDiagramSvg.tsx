@@ -489,7 +489,9 @@ export function BoardDiagramSvg({
                 const dimLbl = pieceDimLabels[idx];
                 const rowLabel = pieceLabels?.[p.row]?.trim();
                 const spec = pieceSpecs?.[p.row];
-                const bandW = Math.max(2.5 * unitPerPx, 2);
+                const bandInset = Math.min(Math.max(4 * unitPerPx, 3), vw * 0.15, vh * 0.15);
+                const bandStroke = Math.max(1.5 * unitPerPx, 1.3);
+                const bandDash = `${4 * unitPerPx} ${2.5 * unitPerPx}`;
                 const isSelected = selectedIdx === idx;
                 const isRowHighlighted = highlightedRow !== null && highlightedRow === p.row;
                 const active = isSelected || isRowHighlighted;
@@ -520,16 +522,48 @@ export function BoardDiagramSvg({
                       strokeWidth={active ? Math.max(2.4 * unitPerPx, 2.2) : Math.max(1 * unitPerPx, 0.9)}
                     />
                     {spec?.tape_top ? (
-                      <line x1={x} y1={y + bandW / 2} x2={x + vw} y2={y + bandW / 2} stroke="#0F62FE" strokeWidth={bandW} />
+                      <line
+                        x1={x + bandInset * 0.5}
+                        y1={y + bandInset}
+                        x2={x + vw - bandInset * 0.5}
+                        y2={y + bandInset}
+                        stroke="#111827"
+                        strokeWidth={bandStroke}
+                        strokeDasharray={bandDash}
+                      />
                     ) : null}
                     {spec?.tape_bottom ? (
-                      <line x1={x} y1={y + vh - bandW / 2} x2={x + vw} y2={y + vh - bandW / 2} stroke="#0F62FE" strokeWidth={bandW} />
+                      <line
+                        x1={x + bandInset * 0.5}
+                        y1={y + vh - bandInset}
+                        x2={x + vw - bandInset * 0.5}
+                        y2={y + vh - bandInset}
+                        stroke="#111827"
+                        strokeWidth={bandStroke}
+                        strokeDasharray={bandDash}
+                      />
                     ) : null}
                     {spec?.tape_left ? (
-                      <line x1={x + bandW / 2} y1={y} x2={x + bandW / 2} y2={y + vh} stroke="#0F62FE" strokeWidth={bandW} />
+                      <line
+                        x1={x + bandInset}
+                        y1={y + bandInset * 0.5}
+                        x2={x + bandInset}
+                        y2={y + vh - bandInset * 0.5}
+                        stroke="#111827"
+                        strokeWidth={bandStroke}
+                        strokeDasharray={bandDash}
+                      />
                     ) : null}
                     {spec?.tape_right ? (
-                      <line x1={x + vw - bandW / 2} y1={y} x2={x + vw - bandW / 2} y2={y + vh} stroke="#0F62FE" strokeWidth={bandW} />
+                      <line
+                        x1={x + vw - bandInset}
+                        y1={y + bandInset * 0.5}
+                        x2={x + vw - bandInset}
+                        y2={y + vh - bandInset * 0.5}
+                        stroke="#111827"
+                        strokeWidth={bandStroke}
+                        strokeDasharray={bandDash}
+                      />
                     ) : null}
 
                     {info.mode === "full" ? (
