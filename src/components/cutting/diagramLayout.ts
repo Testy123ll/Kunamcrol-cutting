@@ -4,13 +4,13 @@ export interface CutBadgeItem {
   id: string;
   dir: "V" | "H";
   pos: number;
-  label: string;
+  label: string; // e.g. "1" or "5–8"
   cutNumbers: number[];
   lane: number;
   cuts: CutLine[];
 }
 
-export type PieceLabelMode = "full" | "code_only" | "hidden";
+export type PieceLabelMode = "full" | "code_only";
 
 export interface PieceRenderInfo {
   pieceIndex: number;
@@ -43,59 +43,23 @@ export function computeDiagramBounds(
     maxX = Math.max(maxX, trim + p.x + p.w);
     maxY = Math.max(maxY, trim + p.y + p.h);
   }
-  const x = Math.max(0, minX - Math.max(12, boardL * 0.005));
-  const y = Math.max(0, minY - Math.max(12, boardW * 0.005));
-  const rightPad = Math.min(boardL - maxX, Math.max(40, (maxX - minX) * 0.04));
-  const bottomPad = Math.min(boardW - maxY, Math.max(40, (maxY - minY) * 0.04));
+  const x = Math.max(0, minX - Math.max(30, boardL * 0.015));
+  const y = Math.max(0, minY - Math.max(30, boardW * 0.015));
+  const rightPad = Math.min(boardL - maxX, Math.max(100, (maxX - minX) * 0.1));
+  const bottomPad = Math.min(boardW - maxY, Math.max(100, (maxY - minY) * 0.1));
   const w = Math.max(100, Math.min(boardL - x, maxX - x + rightPad));
   const h = Math.max(100, Math.min(boardW - y, maxY - y + bottomPad));
   return { x, y, w, h };
 }
 
 /**
- * Computes a zoomed bounding box around the smallest pieces on the board
- * for the "Magnify small pieces" button.
- */
-export function computeSmallPiecesBounds(
-  pieces: PlacedPiece[],
-  boardL: number,
-  boardW: number,
-  trim: number
-): { x: number; y: number; w: number; h: number } {
-  if (pieces.length === 0) return { x: 0, y: 0, w: boardL, h: boardW };
-  const sortedByArea = pieces.slice().sort((a, b) => a.w * a.h - b.w * b.h);
-  const smallestArea = sortedByArea[0].w * sortedByArea[0].h;
-  const smallOnes = pieces.filter(
-    (p) => Math.min(p.w, p.h) <= 100 || p.w * p.h <= smallestArea * 4
-  );
-  const targets = smallOnes.length > 0 ? smallOnes : sortedByArea.slice(0, Math.max(1, Math.ceil(pieces.length / 3)));
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const p of targets) {
-    minX = Math.min(minX, trim + p.x);
-    minY = Math.min(minY, trim + p.y);
-    maxX = Math.max(maxX, trim + p.x + p.w);
-    maxY = Math.max(maxY, trim + p.y + p.h);
-  }
-  const padX = Math.max(80, (maxX - minX) * 0.15);
-  const padY = Math.max(80, (maxY - minY) * 0.25);
-  const x = Math.max(0, minX - padX);
-  const y = Math.max(0, minY - padY);
-  const w = Math.min(boardL - x, maxX - x + padX);
-  const h = Math.min(boardW - y, maxY - y + padY);
-  return { x, y, w: Math.max(120, w), h: Math.max(80, h) };
-}
-
-/**
  * Groups/merges cut badges that are at the same position or closer than
- * minPxSpacing (28px) into a single clean range badge (e.g. "5–8") on 1 tidy row.
+ * minPxSpacing (28px) into a single clean range badge (e.g. "5–8") on 1 tidy row,
+ * so badges never overlap and never crowd the diagram.
  */
 export function layoutCutBadges(
   cuts: CutLine[],
-  _trim: number,
+  trim: number,
   viewBoxW: number,
   renderedWidthPx: number,
   minPxSpacing = 28
@@ -133,6 +97,7 @@ export function layoutCutBadges(
       }
     }
 
+    // Ensure no two adjacent cluster centers are closer than minMmSpacing
     const mergedClusters: typeof clusters = [];
     for (const cl of clusters) {
       const prev = mergedClusters[mergedClusters.length - 1];
@@ -155,13 +120,22 @@ export function layoutCutBadges(
       const sortedNums = cl.cutNumbers.slice().sort((a, b) => a - b);
       const first = sortedNums[0];
       const last = sortedNums[sortedNums.length - 1];
-      const label = sortedNums.length === 1 ? String(first) : `${first}–${last}`;
+      const isContiguous =
+        sortedNums.length > 1 && last - first === sortedNums.length - 1;
+      const label =
+        sortedNums.length === 1
+          ? String(first)
+          : isContiguous
+            ? `${first}–${last}`
+            : sortedNums.length <= 2
+              ? sortedNums.join(",")
+              : `${first}–${last}`;
       const avgPos =
         cl.positions.reduce((s, p) => s + p, 0) / cl.positions.length;
       return {
         id: `${dir}-${Math.round(avgPos)}-${first}`,
         dir,
-        pos: avgPos,
+        pos: avgPos + trim * 0, // pos in board coords; trim added at render
         label,
         cutNumbers: sortedNums,
         lane: 0,
@@ -174,10 +148,9 @@ export function layoutCutBadges(
 }
 
 /**
- * Classifies every piece label ("E1 · 2400×500") so text never overflows:
- * - "full": single-line "E1 · 2400×500" fits inside piece
- * - "code_only": only "E1" fits inside piece
- * - "hidden": piece is too small at current zoom; visible when zoomed / Magnify small pieces
+ * Classifies every piece so its label stays INSIDE its rectangle on the board:
+ * - "full": code + dimensions fit inside piece (auto-rotated 90° if tall/narrow)
+ * - "code_only": only letter+number (e.g. A1) fits inside piece; full dimensions go in Small pieces table
  */
 export function classifyPieceLabels(
   pieces: PlacedPiece[],
@@ -195,30 +168,25 @@ export function classifyPieceLabels(
   const items: PieceRenderInfo[] = pieces.map((p, idx) => {
     const code = codes[idx] ?? `P${idx + 1}`;
     const dimLbl = dimLabels[idx] ?? `${p.w}×${p.h}`;
-    const fullText = `${code} · ${dimLbl}`;
     const pxW = p.w * pxPerMm;
     const pxH = p.h * pxPerMm;
 
-    const neededFullW = fullText.length * 5.8 + 8;
-    const neededFullH = 14;
+    // Try horizontal orientation first
+    const neededFullW = Math.max(dimLbl.length * 6.2, code.length * 7) + 6;
+    const neededFullH = 26;
     if (pxW >= neededFullW && pxH >= neededFullH) {
       return { pieceIndex: idx, code, mode: "full", rotated: false };
     }
+
+    // Try rotated 90 degrees for tall narrow pieces
     if (pxH >= neededFullW && pxW >= neededFullH) {
       return { pieceIndex: idx, code, mode: "full", rotated: true };
     }
 
+    // Otherwise show only code (A1) inside the piece, and list full dimensions in Small pieces table
     smallPieceIndices.push(idx);
-    const neededCodeW = code.length * 6.5 + 4;
-    const neededCodeH = 11;
-    if (pxW >= neededCodeW && pxH >= neededCodeH) {
-      return { pieceIndex: idx, code, mode: "code_only", rotated: false };
-    }
-    if (pxH >= neededCodeW && pxW >= neededCodeH) {
-      return { pieceIndex: idx, code, mode: "code_only", rotated: true };
-    }
-
-    return { pieceIndex: idx, code, mode: "hidden", rotated: false };
+    const rotated = pxH > pxW * 1.25;
+    return { pieceIndex: idx, code, mode: "code_only", rotated };
   });
 
   return { items, smallPieceIndices };

@@ -466,9 +466,8 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
           const pxW = (info.rotated ? p.h : p.w) * pxPerMm;
           const pxH = (info.rotated ? p.w : p.h) * pxPerMm;
           if (info.mode === "full") {
-            const fullTxt = `${codes[idx]} · ${dims[idx]}`;
-            expect(pxW).toBeGreaterThanOrEqual(fullTxt.length * 5.8 + 8);
-            expect(pxH).toBeGreaterThanOrEqual(14);
+            expect(pxW).toBeGreaterThanOrEqual(dims[idx].length * 6.2 + 6);
+            expect(pxH).toBeGreaterThanOrEqual(26);
           }
         });
 

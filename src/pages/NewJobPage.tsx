@@ -1523,7 +1523,6 @@ export function NewJobPage() {
                       boardW={b.boardW}
                       trim={planResult.trim}
                       kerf={planResult.kerf}
-                      minOffcutMm={Math.max(0, Math.round(Number(minOffcutMm) || 100))}
                       unit={unit}
                       pieces={b.pieces}
                       cuts={b.cuts}
