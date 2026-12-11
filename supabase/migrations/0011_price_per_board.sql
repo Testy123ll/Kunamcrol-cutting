@@ -16,8 +16,8 @@ CREATE OR REPLACE FUNCTION public.create_cutting_job(
 )
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
-  v_staff_id uuid; v_existing public.cutting_jobs%ROWTYPE; v_settings public.app_settings%ROWTYPE;
-  v_quote_number text; v_job_id uuid; v_pieces_total bigint := 0; v_cutting_charge bigint := 0;
+  v_staff_id uuid; v_existing public.cutting_jobs%ROWTYPE; v_settings public.settings%ROWTYPE;
+  v_quote_seq integer; v_quote_number text; v_job_id uuid; v_pieces_total bigint := 0; v_cutting_charge bigint := 0;
   v_board_price bigint;
   v_piece jsonb; v_board jsonb; v_idx integer := 0; v_qty integer; v_unit_price bigint; v_line_total bigint;
 BEGIN
@@ -32,8 +32,10 @@ BEGIN
   IF p_customer_id IS NULL THEN RAISE EXCEPTION 'Customer is required'; END IF;
   IF trim(COALESCE(p_board_name, '')) = '' OR trim(COALESCE(p_board_colour, '')) = '' THEN RAISE EXCEPTION 'Board name and colour are required'; END IF;
   IF p_pieces IS NULL OR jsonb_array_length(p_pieces) = 0 THEN RAISE EXCEPTION 'At least one piece row is required'; END IF;
-  SELECT * INTO v_settings FROM public.app_settings WHERE id = 1;
-  v_quote_number := public.next_doc_number('Q');
+  SELECT * INTO v_settings FROM public.settings WHERE id = true FOR UPDATE;
+  v_quote_seq := v_settings.next_quote_seq;
+  UPDATE public.settings SET next_quote_seq = next_quote_seq + 1 WHERE id = true;
+  v_quote_number := 'Q-' || to_char(now() AT TIME ZONE 'Africa/Lagos', 'YYYY') || '-' || lpad(v_quote_seq::text, 5, '0');
   v_board_price := COALESCE(p_price_per_board_kobo, NULLIF(p_plan_json->>'pricePerBoardKobo', '')::bigint);
 
   FOR v_piece IN SELECT * FROM jsonb_array_elements(p_pieces) LOOP
@@ -109,7 +111,7 @@ CREATE OR REPLACE FUNCTION public.update_cutting_job(
 )
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
-  v_staff_id uuid; v_role text; v_job public.cutting_jobs%ROWTYPE; v_settings public.app_settings%ROWTYPE;
+  v_staff_id uuid; v_role text; v_job public.cutting_jobs%ROWTYPE; v_settings public.settings%ROWTYPE;
   v_pieces_total bigint := 0; v_cutting_charge bigint := 0;
   v_board_price bigint;
   v_piece jsonb; v_board jsonb; v_idx integer := 0; v_qty integer; v_unit_price bigint; v_line_total bigint;
@@ -124,7 +126,7 @@ BEGIN
   IF p_customer_id IS NULL THEN RAISE EXCEPTION 'Customer is required'; END IF;
   IF trim(COALESCE(p_board_name, '')) = '' OR trim(COALESCE(p_board_colour, '')) = '' THEN RAISE EXCEPTION 'Board name and colour are required'; END IF;
   IF p_pieces IS NULL OR jsonb_array_length(p_pieces) = 0 THEN RAISE EXCEPTION 'At least one piece row is required'; END IF;
-  SELECT * INTO v_settings FROM public.app_settings WHERE id = 1;
+  SELECT * INTO v_settings FROM public.settings WHERE id = true;
   v_board_price := COALESCE(p_price_per_board_kobo, NULLIF(p_plan_json->>'pricePerBoardKobo', '')::bigint);
 
   FOR v_piece IN SELECT * FROM jsonb_array_elements(p_pieces) LOOP
