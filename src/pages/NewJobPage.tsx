@@ -30,7 +30,7 @@ import {
   toWholeMm,
   UNIT_FACTORS,
 } from "@/lib/format";
-import { calculateJobTotals } from "@/lib/moneyRules";
+import { calculateBoardPricingTotals } from "@/lib/moneyRules";
 import {
   filterMatchingOffcuts,
   groupBoardsByLayout,
@@ -137,6 +137,14 @@ export function NewJobPage() {
   const [pasteText, setPasteText] = useState("");
   const [edgeBandingNote, setEdgeBandingNote] = useState("");
   const [boardsSupplied, setBoardsSupplied] = useState("1");
+  const [pricePerBoardNaira, setPricePerBoardNaira] = useState(() => {
+    try {
+      const saved = localStorage.getItem(LAST_BOARD_STORAGE_KEY);
+      return saved ? (saved && JSON.parse(saved).pricePerBoardNaira ? String(JSON.parse(saved).pricePerBoardNaira) : "0") : "0";
+    } catch {
+      return "0";
+    }
+  });
   const [availableOffcuts, setAvailableOffcuts] = useState<SavedOffcutRecord[]>([]);
   const [highlightedRow, setHighlightedRow] = useState<number | null>(null);
   const [undoStack, setUndoStack] = useState<PieceRowForm[][]>([]);
@@ -206,6 +214,9 @@ export function NewJobPage() {
         setGrainDirection(job.grain_direction ?? "none");
         setEdgeBandingNote(job.edge_banding_note ?? "");
         if (job.boards_supplied !== null) setBoardsSupplied(String(job.boards_supplied));
+        if (job.price_per_board_kobo != null) {
+          setPricePerBoardNaira(String(Math.round(job.price_per_board_kobo / 100)));
+        }
         if (job.pieces.length > 0) {
           setRows(
             job.pieces.map((p) => ({
@@ -232,12 +243,12 @@ export function NewJobPage() {
     try {
       localStorage.setItem(
         LAST_BOARD_STORAGE_KEY,
-        JSON.stringify({ boardName, boardColour, thickness })
+        JSON.stringify({ boardName, boardColour, thickness, pricePerBoardNaira })
       );
     } catch {
       // ignore storage errors
     }
-  }, [boardName, boardColour, thickness]);
+  }, [boardName, boardColour, thickness, pricePerBoardNaira]);
 
   useEffect(() => {
     void loadCustomers();
@@ -466,15 +477,13 @@ export function NewJobPage() {
 
   const totals = useMemo(() => {
     try {
-      const priced = rows.map((r) => ({
-        quantity: Number(r.qty) || 0,
-        unitPriceKobo: nairaToKobo(Number(r.priceNaira)),
-      }));
-      return calculateJobTotals(priced);
+      const boardsCount = planResult?.ok ? planResult.boardsNeeded : 0;
+      const perBoardKobo = nairaToKobo(Number(pricePerBoardNaira || "0"));
+      return calculateBoardPricingTotals(boardsCount, perBoardKobo);
     } catch {
-      return { piecesTotalKobo: 0, totalKobo: 0 };
+      return { boardsTotalKobo: 0, totalKobo: 0 };
     }
-  }, [rows]);
+  }, [planResult, pricePerBoardNaira]);
 
   const handleSaveQuote = async () => {
     setError(null);
@@ -486,13 +495,12 @@ export function NewJobPage() {
       setError("Board name and colour are required.");
       return;
     }
-    for (let i = 0; i < rows.length; i++) {
-      const p = Number(rows[i].priceNaira);
-      if (rows[i].priceNaira.trim() === "" || !Number.isFinite(p) || p < 0) {
-        setError(`Row ${i + 1}: enter a valid whole Naira price each.`);
-        return;
-      }
+    const perBoardNum = Number(pricePerBoardNaira);
+    if (pricePerBoardNaira.trim() === "" || !Number.isFinite(perBoardNum) || perBoardNum < 0) {
+      setError("Enter a valid whole Naira price per board.");
+      return;
     }
+    const pricePerBoardKobo = nairaToKobo(perBoardNum);
 
     const res = await runPlannerAsync();
     if (!res.ok) {
@@ -539,7 +547,7 @@ export function NewJobPage() {
           length_mm: toWholeMm(parseFloat(r.length), unit),
           width_mm: toWholeMm(parseFloat(r.width), unit),
           quantity: Number(r.qty),
-          unit_price_kobo: nairaToKobo(Number(r.priceNaira)),
+          unit_price_kobo: 0,
           tape_top: r.tapeTop,
           tape_bottom: r.tapeBottom,
           tape_left: r.tapeLeft,
@@ -547,7 +555,12 @@ export function NewJobPage() {
           grain_direction: r.grain === "follow" ? grainDirection : r.grain,
         })),
         boards: res.boards.map((b) => ({ ...b, placements: b.pieces })),
-        planJson: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+        planJson: {
+          strategy: res.strategy,
+          minBoardsByArea: res.minBoardsByArea,
+          pricingMode: "per_board",
+          pricePerBoardKobo,
+        },
         syncStatus: "not_synced",
         createdAt: new Date().toISOString(),
       });
@@ -556,8 +569,30 @@ export function NewJobPage() {
       return;
     }
 
+    const mappedPieces = rows.map((r, i) => ({
+      piece_letter: pieceIndexToLetter(i),
+      label: r.label.trim(),
+      length_mm: toWholeMm(parseFloat(r.length), unit),
+      width_mm: toWholeMm(parseFloat(r.width), unit),
+      quantity: Number(r.qty),
+      unit_price_kobo: 0,
+      tape_top: r.tapeTop,
+      tape_bottom: r.tapeBottom,
+      tape_left: r.tapeLeft,
+      tape_right: r.tapeRight,
+      grain_direction: r.grain === "follow" ? grainDirection : r.grain,
+    }));
+    const mappedBoards = res.boards.map((b) => ({ ...b, placements: b.pieces }));
+    const planJsonPayload = {
+      strategy: res.strategy,
+      minBoardsByArea: res.minBoardsByArea,
+      pricingMode: "per_board",
+      pricePerBoardKobo,
+      boardsTotalKobo: res.boardsNeeded * pricePerBoardKobo,
+    };
+
     if (editJobId) {
-      const { data: updData, error: updErr } = await supabase.rpc("update_cutting_job", {
+      const baseUpdateArgs = {
         p_job_id: editJobId,
         p_customer_id: customerId,
         p_board_name: boardName.trim(),
@@ -576,25 +611,20 @@ export function NewJobPage() {
         p_total_pieces: res.totalPieces,
         p_total_cuts: res.totalCuts,
         p_waste_pct: res.wastePct,
-        p_pieces: rows.map((r, i) => ({
-          piece_letter: pieceIndexToLetter(i),
-          label: r.label.trim(),
-          length_mm: toWholeMm(parseFloat(r.length), unit),
-          width_mm: toWholeMm(parseFloat(r.width), unit),
-          quantity: Number(r.qty),
-          unit_price_kobo: nairaToKobo(Number(r.priceNaira)),
-          tape_top: r.tapeTop,
-          tape_bottom: r.tapeBottom,
-          tape_left: r.tapeLeft,
-          tape_right: r.tapeRight,
-          grain_direction: r.grain === "follow" ? grainDirection : r.grain,
-        })),
-        p_boards: res.boards.map((b) => ({ ...b, placements: b.pieces })),
-        p_plan_json: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+        p_pieces: mappedPieces,
+        p_boards: mappedBoards,
+        p_plan_json: planJsonPayload,
         p_grain_direction: grainDirection,
         p_edge_banding_note: edgeBandingNote.trim(),
         p_min_offcut_mm: Math.max(0, Math.round(Number(minOffcutMm) || 0)),
+      };
+      let { data: updData, error: updErr } = await supabase.rpc("update_cutting_job", {
+        ...baseUpdateArgs,
+        p_price_per_board_kobo: pricePerBoardKobo,
       });
+      if (updErr && updErr.code === "PGRST202") {
+        ({ data: updData, error: updErr } = await supabase.rpc("update_cutting_job", baseUpdateArgs));
+      }
       setSaving(false);
       if (updErr || !updData?.job_id) {
         setError(updErr?.message ?? "Failed to update cutting job.");
@@ -604,7 +634,7 @@ export function NewJobPage() {
       return;
     }
 
-    const { data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
+    const baseCreateArgs = {
       p_customer_id: customerId,
       p_board_name: boardName.trim(),
       p_board_colour: boardColour.trim(),
@@ -622,25 +652,20 @@ export function NewJobPage() {
       p_total_pieces: res.totalPieces,
       p_total_cuts: res.totalCuts,
       p_waste_pct: res.wastePct,
-      p_pieces: rows.map((r, i) => ({
-        piece_letter: pieceIndexToLetter(i),
-        label: r.label.trim(),
-        length_mm: toWholeMm(parseFloat(r.length), unit),
-        width_mm: toWholeMm(parseFloat(r.width), unit),
-        quantity: Number(r.qty),
-        unit_price_kobo: nairaToKobo(Number(r.priceNaira)),
-        tape_top: r.tapeTop,
-        tape_bottom: r.tapeBottom,
-        tape_left: r.tapeLeft,
-        tape_right: r.tapeRight,
-        grain_direction: r.grain === "follow" ? grainDirection : r.grain,
-      })),
-      p_boards: res.boards,
-      p_plan_json: { strategy: res.strategy, minBoardsByArea: res.minBoardsByArea },
+      p_pieces: mappedPieces,
+      p_boards: mappedBoards,
+      p_plan_json: planJsonPayload,
       p_grain_direction: grainDirection,
       p_edge_banding_note: edgeBandingNote.trim(),
       p_min_offcut_mm: Math.max(0, Math.round(Number(minOffcutMm) || 0)),
+    };
+    let { data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
+      ...baseCreateArgs,
+      p_price_per_board_kobo: pricePerBoardKobo,
     });
+    if (rpcErr && rpcErr.code === "PGRST202") {
+      ({ data, error: rpcErr } = await supabase.rpc("create_cutting_job", baseCreateArgs));
+    }
     setSaving(false);
 
     if (rpcErr || !data?.job_id) {
@@ -820,7 +845,7 @@ export function NewJobPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-medium text-[#5A6475]">Boards From</label>
                 <select
@@ -838,6 +863,13 @@ export function NewJobPage() {
                   <option value="own">Customer&apos;s Own Boards</option>
                 </select>
               </div>
+              <Input
+                label="Price per Board (₦) *"
+                type="number"
+                min="0"
+                value={pricePerBoardNaira}
+                onChange={(e) => setPricePerBoardNaira(e.target.value)}
+              />
               {boardSource === "own" ? (
                 <Input
                   label="Total Boards Brought"
@@ -1130,9 +1162,11 @@ export function NewJobPage() {
             ) : null}
 
             <div className="flex items-center justify-between text-xs text-[#5A6475]">
-              <span>Tip: Press Enter or Tab on the last row to add a new row.</span>
+              <span>Tip: Press Enter or Tab on Qty on the last row to add a new row.</span>
               <span className="font-mono-tabular text-sm font-bold text-[#0F62FE]">
-                {formatNairaFromKobo(totals.totalKobo)}
+                {planResult?.ok
+                  ? `${planResult.boardsNeeded} × ${formatNairaFromKobo(nairaToKobo(Number(pricePerBoardNaira || "0")))} = ${formatNairaFromKobo(totals.totalKobo)}`
+                  : `${formatNairaFromKobo(nairaToKobo(Number(pricePerBoardNaira || "0")))} / board`}
               </span>
             </div>
 
@@ -1188,7 +1222,7 @@ export function NewJobPage() {
                         </button>
                       ) : null}
                     </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       <Input
                         label="Name (opt)"
                         placeholder="e.g. Door"
@@ -1226,17 +1260,6 @@ export function NewJobPage() {
                         type="number"
                         min="1"
                         value={r.qty}
-                        onChange={(e) =>
-                          updateRows((p) =>
-                            p.map((x) => (x.id === r.id ? { ...x, qty: e.target.value } : x))
-                          )
-                        }
-                      />
-                      <Input
-                        label="Price (₦)"
-                        type="number"
-                        min="0"
-                        value={r.priceNaira}
                         onKeyDown={(e) => {
                           if (isLastRow && (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey))) {
                             addEmptyRow();
@@ -1244,7 +1267,7 @@ export function NewJobPage() {
                         }}
                         onChange={(e) =>
                           updateRows((p) =>
-                            p.map((x) => (x.id === r.id ? { ...x, priceNaira: e.target.value } : x))
+                            p.map((x) => (x.id === r.id ? { ...x, qty: e.target.value } : x))
                           )
                         }
                       />

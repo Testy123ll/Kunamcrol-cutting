@@ -127,6 +127,7 @@ export interface JobDetail {
   total_pieces: number;
   total_cuts: number;
   waste_pct: number;
+  price_per_board_kobo?: number | null;
   cutting_charge_kobo: number;
   total_kobo: number;
   confirmed_paid_kobo: number;

@@ -27,6 +27,24 @@ export function calculateJobTotals(
   };
 }
 
+export function calculateBoardPricingTotals(
+  boardsNeeded: number,
+  pricePerBoardKobo: number,
+  cuttingChargeKobo = 0
+): { boardsTotalKobo: number; totalKobo: number } {
+  if (!Number.isInteger(boardsNeeded) || boardsNeeded < 0) {
+    throw new Error("Boards needed must be zero or more.");
+  }
+  if (!Number.isInteger(pricePerBoardKobo) || pricePerBoardKobo < 0) {
+    throw new Error("Price per board must be a non-negative whole Naira amount.");
+  }
+  const boardsTotalKobo = boardsNeeded * pricePerBoardKobo;
+  return {
+    boardsTotalKobo,
+    totalKobo: boardsTotalKobo + Math.max(0, cuttingChargeKobo),
+  };
+}
+
 export function calculateBalanceKobo(
   totalKobo: number,
   confirmedPaidKobo: number,

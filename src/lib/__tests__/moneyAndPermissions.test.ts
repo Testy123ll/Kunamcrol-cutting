@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateBalanceKobo,
+  calculateBoardPricingTotals,
   canApproveReversalOrCredit,
   canHandoverJob,
   canManageStaffOrSettings,
@@ -111,5 +112,11 @@ describe("KUNAMCROL Money, Reversal & Permission Rules (Prompt 3)", () => {
   it("generates deterministic temporary offline references", () => {
     const ref = generateTempOfflineRef("a1b2c3d4-0000-0000-0000-000000000000");
     expect(ref).toBe("OFF-A1B2C3");
+  });
+
+  it("computes per-board job totals accurately", () => {
+    const totals = calculateBoardPricingTotals(3, 500000, 15000);
+    expect(totals.boardsTotalKobo).toBe(1500000);
+    expect(totals.totalKobo).toBe(1515000);
   });
 });
