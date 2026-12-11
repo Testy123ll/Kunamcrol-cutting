@@ -25,12 +25,14 @@ export function PartLabelsDocument({
         Array.from({ length: p.quantity }, (_, idx) => ({
           key: `${p.id}-${idx}`,
           piece: p,
+          pieceCode: `${p.piece_letter}${idx + 1}`,
           indexText: `${idx + 1} / ${p.quantity}`,
         }))
       )
     : job.pieces.map((p) => ({
         key: p.id,
         piece: p,
+        pieceCode: p.piece_letter,
         indexText: `Qty ${p.quantity}`,
       }));
 
@@ -64,7 +66,7 @@ export function PartLabelsDocument({
             : "grid grid-cols-2 gap-3 sm:grid-cols-3"
         }
       >
-        {labels.map(({ key, piece: p, indexText }) => {
+        {labels.map(({ key, piece: p, pieceCode, indexText }) => {
           const tapeSides = [
             p.tape_top && "Top",
             p.tape_bottom && "Bottom",
@@ -87,7 +89,7 @@ export function PartLabelsDocument({
               </div>
               <div className="mt-1.5 flex items-baseline justify-between gap-1">
                 <span className="text-sm font-bold text-[#151922]">
-                  {p.piece_letter}
+                  {pieceCode}
                   {p.label ? ` • ${p.label}` : ""}
                 </span>
               </div>

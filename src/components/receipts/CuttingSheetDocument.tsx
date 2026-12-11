@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { calculateEdgeBandingMeters, formatFromMm, pieceIndexToLetter } from "@/lib/format";
-import { groupBoardsByLayout } from "@/lib/planner";
+import { groupBoardsByLayout, groupIdenticalCuts } from "@/lib/planner";
 import type { JobDetail } from "@/types/database";
 import { BoardDiagramSvg } from "@/components/cutting/BoardDiagramSvg";
 import type { PrintPaperSize } from "./ReceiptDocument";
@@ -36,8 +36,6 @@ export function CuttingSheetDocument({
   paperSize: PrintPaperSize;
 }) {
   const [groupIdentical, setGroupIdentical] = useState(true);
-  const UL = job.board_length_mm - 2 * job.trim_mm;
-  const UW = job.board_width_mm - 2 * job.trim_mm;
   const layoutGroups = groupBoardsByLayout(job.boards);
   const bandingMeters = calculateEdgeBandingMeters(
     job.pieces.map((p) => ({
@@ -156,13 +154,20 @@ export function CuttingSheetDocument({
         b.placements.forEach((p) => {
           counts[p.row] = (counts[p.row] ?? 0) + 1;
         });
+        const bL = (b as { boardL?: number }).boardL ?? job.board_length_mm;
+        const bW = (b as { boardW?: number }).boardW ?? job.board_width_mm;
+        const bUL = Math.max(bL - 2 * job.trim_mm, 1);
+        const bUW = Math.max(bW - 2 * job.trim_mm, 1);
+        const groupedCuts = groupIdenticalCuts(b.cuts);
 
         return (
           <div
             key={b.board_index}
             className="page-break-after space-y-2 border-t border-[#DFE3EA] pt-3"
           >
-            <div className="text-sm font-bold">{title}</div>
+            <div className="text-sm font-bold">
+              {title} — {formatFromMm(bL, job.unit)} × {formatFromMm(bW, job.unit)} {job.unit}
+            </div>
             <div className="text-xs text-[#5A6475]">
               On this board:{" "}
               {Object.keys(counts)
@@ -172,8 +177,8 @@ export function CuttingSheetDocument({
 
             <BoardDiagramSvg
               boardIndex={b.board_index}
-              boardL={job.board_length_mm}
-              boardW={job.board_width_mm}
+              boardL={bL}
+              boardW={bW}
               trim={job.trim_mm}
               kerf={job.kerf_mm}
               unit={job.unit}
@@ -181,6 +186,7 @@ export function CuttingSheetDocument({
               cuts={b.cuts}
               leftovers={b.leftovers}
               pieceSpecs={job.pieces}
+              pieceLabels={job.pieces.map((p) => p.label ?? undefined)}
               grainDirection={job.grain_direction ?? "none"}
             />
 
@@ -189,21 +195,30 @@ export function CuttingSheetDocument({
                 Cutting Order
               </div>
               <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs">
-                {b.cuts.map((c, ci) => {
+                {groupedCuts.map((g, gi) => {
                   const whole =
-                    c.region.x === 0 &&
-                    c.region.y === 0 &&
-                    c.region.w === UL &&
-                    c.region.h === UW;
+                    g.sampleRegion.x === 0 &&
+                    g.sampleRegion.y === 0 &&
+                    g.sampleRegion.w === bUL &&
+                    g.sampleRegion.h === bUW;
                   const area = whole
                     ? "whole board"
-                    : `area left ${formatFromMm(job.trim_mm + c.region.x, job.unit)}–${formatFromMm(job.trim_mm + c.region.x + c.region.w, job.unit)}, top ${formatFromMm(job.trim_mm + c.region.y, job.unit)}–${formatFromMm(job.trim_mm + c.region.y + c.region.h, job.unit)}`;
+                    : `area left ${formatFromMm(job.trim_mm + g.sampleRegion.x, job.unit)}–${formatFromMm(job.trim_mm + g.sampleRegion.x + g.sampleRegion.w, job.unit)}, top ${formatFromMm(job.trim_mm + g.sampleRegion.y, job.unit)}–${formatFromMm(job.trim_mm + g.sampleRegion.y + g.sampleRegion.h, job.unit)}`;
+                  const firstCut = g.cutNumbers[0] ?? gi + 1;
+                  const lastCut = g.cutNumbers[g.cutNumbers.length - 1] ?? firstCut;
                   return (
-                    <li key={ci}>
-                      <strong>Cut {ci + 1}:</strong>{" "}
-                      {c.dir === "V"
-                        ? `vertical line ${formatFromMm(job.trim_mm + c.pos, job.unit)} ${job.unit} from left edge, across ${area}.`
-                        : `horizontal line ${formatFromMm(job.trim_mm + c.pos, job.unit)} ${job.unit} from top edge, across ${area}.`}
+                    <li key={gi}>
+                      <strong>
+                        Cut {g.cutNumbers.length > 1 ? `${firstCut}–${lastCut}` : firstCut}:
+                      </strong>{" "}
+                      {g.dir === "V"
+                        ? `vertical line ${formatFromMm(job.trim_mm + g.pos, job.unit)} ${job.unit} from left edge, across ${area}.`
+                        : `horizontal line ${formatFromMm(job.trim_mm + g.pos, job.unit)} ${job.unit} from top edge, across ${area}.`}
+                      {g.count > 1 ? (
+                        <span className="ml-1.5 inline-block rounded bg-[#EDF4FF] px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-[#0F62FE]">
+                          Repeat ×{g.count}
+                        </span>
+                      ) : null}
                     </li>
                   );
                 })}

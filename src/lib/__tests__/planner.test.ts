@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { check, groupBoardsByLayout, MAX_PIECES, plan } from "@/lib/planner";
+import {
+  classifyPieceLabels,
+  computeDiagramBounds,
+  layoutCutBadges,
+} from "@/components/cutting/diagramLayout";
+import {
+  check,
+  filterMatchingOffcuts,
+  groupBoardsByLayout,
+  groupIdenticalCuts,
+  MAX_PIECES,
+  plan,
+} from "@/lib/planner";
+import { parsePastedPieceList } from "@/lib/pasteParser";
 import { calculateEdgeBandingMeters, formatFromMm, toWholeMm } from "@/lib/format";
 import { calculateJobTotals } from "@/lib/moneyRules";
 
@@ -192,5 +205,298 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
     expect(groups.length).toBe(1);
     expect(groups[0].count).toBe(2);
     expect(groups[0].boardNumbers).toEqual([1, 2]);
+  });
+
+  it("uses smaller stock board size for leftover pieces to reduce waste", () => {
+    const pieces = [
+      { l: 1200, w: 1200, qty: 2 },
+      { l: 600, w: 500, qty: 2 },
+    ];
+    const singleSize = plan({
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces,
+    });
+    const multiOpts = {
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      stockBoards: [
+        { boardL: 2440, boardW: 1220, qty: 1 },
+        { boardL: 1220, boardW: 610, qty: null },
+      ],
+      pieces,
+    };
+    const multiSize = plan(multiOpts);
+    expect(singleSize.ok).toBe(true);
+    expect(multiSize.ok).toBe(true);
+    if (!singleSize.ok || !multiSize.ok) return;
+    expect(multiSize.wastePct).toBeLessThan(singleSize.wastePct);
+    expect(multiSize.boards[1].boardL).toBe(1220);
+    expect(multiSize.boards[1].boardW).toBe(610);
+    expect(check(multiSize, multiOpts)).toEqual([]);
+  });
+
+  it("reuses matching offcuts first and ignores different colour or thickness", () => {
+    const pieces = [
+      { l: 1200, w: 1200, qty: 2 },
+      { l: 500, w: 400, qty: 1 },
+    ];
+    const offcuts = [
+      {
+        id: "oc-match",
+        board_name: "MDF",
+        board_colour: "White",
+        thickness: "18mm",
+        length_mm: 600,
+        width_mm: 500,
+        quantity: 1,
+      },
+      {
+        id: "oc-wrong-colour",
+        board_name: "MDF",
+        board_colour: "Wenge",
+        thickness: "18mm",
+        length_mm: 1200,
+        width_mm: 1200,
+        quantity: 1,
+      },
+      {
+        id: "oc-wrong-thickness",
+        board_name: "MDF",
+        board_colour: "White",
+        thickness: "12mm",
+        length_mm: 1200,
+        width_mm: 1200,
+        quantity: 1,
+      },
+    ];
+    const matched = filterMatchingOffcuts(offcuts, "MDF", "White", "18mm");
+    expect(matched.map((m) => m.id)).toEqual(["oc-match"]);
+
+    const opts = {
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      stockBoards: [
+        ...matched.map((o) => ({
+          boardL: o.length_mm,
+          boardW: o.width_mm,
+          qty: o.quantity,
+          isOffcut: true,
+          offcutId: o.id,
+        })),
+        { boardL: 2440, boardW: 1220, qty: null },
+      ],
+      pieces,
+    };
+    const res = plan(opts);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.usedOffcutIds).toEqual(["oc-match"]);
+    expect(res.usedOffcutIds).not.toContain("oc-wrong-colour");
+    expect(res.usedOffcutIds).not.toContain("oc-wrong-thickness");
+    expect(res.boards.filter((b) => !b.isOffcut).length).toBe(1);
+    expect(check(res, opts)).toEqual([]);
+  });
+
+  it("ensures each optimization goal does not do worse on its own measure than the others", () => {
+    const baseOpts = {
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces: [
+        { l: 800, w: 400, qty: 6 },
+        { l: 500, w: 350, qty: 8 },
+        { l: 300, w: 250, qty: 10 },
+      ],
+    };
+    const fb = plan({ ...baseOpts, goal: "fewest_boards" });
+    const lw = plan({ ...baseOpts, goal: "least_waste" });
+    const fc = plan({ ...baseOpts, goal: "fewest_cuts" });
+    expect(fb.ok && lw.ok && fc.ok).toBe(true);
+    if (!fb.ok || !lw.ok || !fc.ok) return;
+
+    expect(fb.boardsNeeded).toBeLessThanOrEqual(lw.boardsNeeded);
+    expect(fb.boardsNeeded).toBeLessThanOrEqual(fc.boardsNeeded);
+    expect(lw.wastePct).toBeLessThanOrEqual(fb.wastePct);
+    expect(lw.wastePct).toBeLessThanOrEqual(fc.wastePct);
+    expect(fc.totalCuts).toBeLessThanOrEqual(fb.totalCuts);
+    expect(fc.totalCuts).toBeLessThanOrEqual(lw.totalCuts);
+  });
+
+  it("parses pasted piece lists and flags unreadable lines without guessing", () => {
+    const res = parsePastedPieceList(
+      [
+        "400x400 12",
+        "400 * 400 qty 12",
+        "400 400 12",
+        "bad line here",
+        "600x300 4 Door",
+        "0x400 2",
+      ].join("\n")
+    );
+    expect(res.parsed.length).toBe(4);
+    expect(res.parsed[0]).toMatchObject({ length: "400", width: "400", qty: "12" });
+    expect(res.parsed[1]).toMatchObject({ length: "400", width: "400", qty: "12" });
+    expect(res.parsed[2]).toMatchObject({ length: "400", width: "400", qty: "12" });
+    expect(res.parsed[3]).toMatchObject({ length: "600", width: "300", qty: "4", label: "Door" });
+    expect(res.errors.length).toBe(2);
+    expect(res.errors[0].lineNumber).toBe(4);
+    expect(res.errors[1].lineNumber).toBe(6);
+  });
+
+  it("groups repeated identical cuts together in cutting order", () => {
+    const res = plan({
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces: [{ l: 400, w: 400, qty: 12 }],
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const grouped = groupIdenticalCuts(res.boards[0].cuts);
+    expect(grouped.length).toBeGreaterThan(0);
+    expect(grouped.some((g) => g.count > 1)).toBe(true);
+  });
+
+  it("packs 500 mixed pieces within 3 seconds and passes independent check", () => {
+    const opts = {
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces: [
+        { l: 450, w: 220, qty: 120 },
+        { l: 600, w: 300, qty: 100 },
+        { l: 350, w: 180, qty: 140 },
+        { l: 500, w: 250, qty: 140 },
+      ],
+    };
+    const t0 = performance.now();
+    const res = plan(opts);
+    const elapsed = performance.now() - t0;
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.totalPieces).toBe(500);
+    expect(elapsed).toBeLessThan(3000);
+    expect(check(res, opts)).toEqual([]);
+  });
+
+  it("packs Neat rows with same-size pieces in tidy rows, big first, straight cuts only", () => {
+    const opts = {
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      layoutStyle: "neat_rows" as const,
+      pieces: [
+        { l: 55, w: 55, qty: 10 },
+        { l: 1100, w: 600, qty: 2 },
+        { l: 300, w: 200, qty: 4 },
+      ],
+    };
+    const res = plan(opts);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.layoutStyle).toBe("neat_rows");
+    expect(res.saveMaterialBoardsNeeded).toBeGreaterThanOrEqual(1);
+    expect(check(res, opts)).toEqual([]);
+    // Big pieces (row 1: 1100x600) must appear before small pieces (row 0: 55x55)
+    const firstPiece = res.boards[0].pieces[0];
+    expect(Math.max(firstPiece.w, firstPiece.h)).toBe(1100);
+  });
+
+  it("prevents badge/label overlaps and text overflow for 2 large + 25 small pieces on desktop and 390px phone", () => {
+    const opts = {
+      boardL: 2440,
+      boardW: 1220,
+      kerf: 3,
+      pieces: [
+        { l: 1000, w: 700, qty: 2 },
+        { l: 120, w: 80, qty: 15 },
+        { l: 55, w: 55, qty: 10 }, // smaller than 60 mm
+      ],
+    };
+    const res = plan(opts);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.totalPieces).toBe(27);
+    expect(check(res, opts)).toEqual([]);
+
+    for (const viewportWidthPx of [760, 358]) {
+      // 358px inner width on a 390px phone screen
+      let accountedPieces = 0;
+
+      for (const b of res.boards) {
+        const bounds = computeDiagramBounds(b.pieces, b.boardL, b.boardW, res.trim, false);
+        const badges = layoutCutBadges(b.cuts, res.trim, bounds.w, viewportWidthPx, 28);
+        const pxPerMm = viewportWidthPx / bounds.w;
+
+        // Every cut number 1..b.cuts.length is represented in badges
+        const coveredCuts = new Set(badges.flatMap((bg) => bg.cutNumbers));
+        expect(coveredCuts.size).toBe(b.cuts.length);
+
+        // No two badges in the same direction & lane are closer than 28 px
+        for (let i = 0; i < badges.length; i++) {
+          for (let j = i + 1; j < badges.length; j++) {
+            if (badges[i].dir === badges[j].dir && badges[i].lane === badges[j].lane) {
+              const distPx = Math.abs(badges[i].pos - badges[j].pos) * pxPerMm;
+              expect(distPx).toBeGreaterThanOrEqual(27.9);
+            }
+          }
+        }
+
+        const codes = b.pieces.map((p, idx) => p.pieceCode || `P${idx + 1}`);
+        const dims = b.pieces.map((p) => `${p.w}×${p.h}`);
+        const { items, smallPins } = classifyPieceLabels(
+          b.pieces,
+          codes,
+          dims,
+          bounds.w,
+          bounds.h,
+          bounds,
+          res.trim,
+          viewportWidthPx
+        );
+
+        // Every piece appears in diagram or small pieces table
+        expect(items.length).toBe(b.pieces.length);
+        accountedPieces += items.length;
+
+        // No text overflows its piece
+        items.forEach((info, idx) => {
+          const p = b.pieces[idx];
+          const pxW = p.w * pxPerMm;
+          const pxH = p.h * pxPerMm;
+          if (info.mode === "full") {
+            expect(pxW).toBeGreaterThanOrEqual(dims[idx].length * 6.5 + 8);
+            expect(pxH).toBeGreaterThanOrEqual(28);
+          } else if (info.mode === "code_only") {
+            expect(pxW).toBeGreaterThanOrEqual(codes[idx].length * 7 + 6);
+            expect(pxH).toBeGreaterThanOrEqual(14);
+          }
+        });
+
+        // No two external small-piece pins on the same row overlap (< 28 px)
+        for (let i = 0; i < smallPins.length; i++) {
+          for (let j = i + 1; j < smallPins.length; j++) {
+            if (Math.abs(smallPins[i].pinY - smallPins[j].pinY) < 1) {
+              const distPx = Math.abs(smallPins[i].pinX - smallPins[j].pinX) * pxPerMm;
+              expect(distPx).toBeGreaterThanOrEqual(27.9);
+            }
+          }
+        }
+
+        // On 390px phone screen, <60mm pieces should be safely pinned outside rather than overflowing
+        if (viewportWidthPx === 358) {
+          const tinyCount = b.pieces.filter((p) => p.w < 60 && p.h < 60).length;
+          if (tinyCount > 0) {
+            expect(smallPins.length).toBeGreaterThanOrEqual(tinyCount);
+          }
+        }
+      }
+
+      expect(accountedPieces).toBe(27);
+    }
   });
 });

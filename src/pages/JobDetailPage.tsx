@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Edit3, Printer, Share2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Edit3, Printer, Recycle, Share2, Trash2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
 import { formatLagosDateTime, formatNairaFromKobo, nairaToKobo } from "@/lib/format";
@@ -37,6 +37,10 @@ export function JobDetailPage() {
 
   const [revPaymentId, setRevPaymentId] = useState<string | null>(null);
   const [revReason, setRevReason] = useState("");
+  const [offcutBusy, setOffcutBusy] = useState(false);
+  const [savedOffcuts, setSavedOffcuts] = useState<
+    Array<{ id: string; length_mm: number; width_mm: number; board_name: string; board_colour: string; thickness: string }>
+  >([]);
 
   const loadJob = useCallback(async () => {
     if (!id) return;
@@ -46,7 +50,15 @@ export function JobDetailPage() {
       p_job_id: id,
     });
     if (rpcErr || !data) setError(rpcErr?.message ?? "Failed to load job");
-    else setJob(data as JobDetail);
+    else {
+      setJob(data as JobDetail);
+      const { data: offcutData } = await supabase
+        .from("saved_offcuts")
+        .select("id, length_mm, width_mm, board_name, board_colour, thickness")
+        .eq("job_id", id)
+        .eq("is_used", false);
+      setSavedOffcuts((offcutData as typeof savedOffcuts) ?? []);
+    }
     setLoading(false);
   }, [id]);
 
@@ -130,6 +142,50 @@ export function JobDetailPage() {
       text: approve ? "Payment reversed." : "Reversal rejected.",
     });
     await loadJob();
+  };
+
+  const handleSaveOffcuts = async () => {
+    if (!job) return;
+    const minOffcut = settings?.min_offcut_mm ?? 200;
+    const usable = job.boards.flatMap((b) =>
+      b.leftovers
+        .filter((l) => Math.min(l.w, l.h) >= minOffcut)
+        .map((l) => ({
+          length_mm: Math.round(Math.max(l.w, l.h)),
+          width_mm: Math.round(Math.min(l.w, l.h)),
+        }))
+    );
+    if (usable.length === 0) {
+      setFeedback({ type: "err", text: `No usable offcuts (>= ${minOffcut} mm) left on this job.` });
+      return;
+    }
+    setOffcutBusy(true);
+    setFeedback(null);
+    const { error: ocErr } = await supabase.rpc("save_job_offcuts", {
+      p_job_id: job.id,
+      p_offcuts: usable,
+    });
+    setOffcutBusy(false);
+    if (ocErr) {
+      setFeedback({ type: "err", text: ocErr.message });
+    } else {
+      setFeedback({ type: "ok", text: `Saved ${usable.length} reusable offcut(s) for future ${job.board_name} (${job.board_colour}) jobs.` });
+      await loadJob();
+    }
+  };
+
+  const handleDeleteOffcut = async (offcutId: string) => {
+    setOffcutBusy(true);
+    const { error: delErr } = await supabase.rpc("delete_saved_offcut", {
+      p_offcut_id: offcutId,
+    });
+    setOffcutBusy(false);
+    if (delErr) {
+      setFeedback({ type: "err", text: delErr.message });
+    } else {
+      setFeedback({ type: "ok", text: "Saved offcut deleted (logged in audit log)." });
+      await loadJob();
+    }
   };
 
   const handleShare = async () => {
@@ -227,10 +283,43 @@ export function JobDetailPage() {
           </Button>
           <Button size="sm" variant="outline" onClick={() => void handleShare()}>
             <Share2 className="h-4 w-4" />
-            Share PDF
+            Download PDF
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={offcutBusy}
+            onClick={() => void handleSaveOffcuts()}
+          >
+            <Recycle className="h-4 w-4" />
+            Save Offcuts
           </Button>
         </div>
       </div>
+
+      {savedOffcuts.length > 0 ? (
+        <div className="no-print flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          <span className="font-semibold">Saved offcuts from this job:</span>
+          {savedOffcuts.map((oc) => (
+            <span
+              key={oc.id}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 font-mono-tabular font-semibold"
+            >
+              {oc.length_mm} × {oc.width_mm} mm
+              {staff?.role === "manager" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteOffcut(oc.id)}
+                  title="Delete saved offcut (Manager only)"
+                  className="text-red-600 hover:text-red-800 cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              ) : null}
+            </span>
+          ))}
+        </div>
+      ) : null}
 
       {shareMsg ? (
         <p className="no-print text-center text-xs font-medium text-[#166534]">{shareMsg}</p>
