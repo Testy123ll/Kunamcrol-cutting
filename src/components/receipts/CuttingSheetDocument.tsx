@@ -6,7 +6,7 @@ import { BoardDiagramSvg } from "@/components/cutting/BoardDiagramSvg";
 import type { PrintPaperSize } from "./ReceiptDocument";
 
 const PAPER_CLASSES: Record<PrintPaperSize, string> = {
-  a4: "max-w-[780px] p-6 print-paper-a4",
+  a4: "max-w-[1060px] p-6 print-paper-a4",
   "80mm": "max-w-[320px] p-3 text-xs print-paper-80mm",
   "58mm": "max-w-[240px] p-2.5 text-[11px] print-paper-58mm",
 };
@@ -190,7 +190,20 @@ export function CuttingSheetDocument({
               grainDirection={job.grain_direction ?? "none"}
             />
 
-            <div>
+            {groupedCuts.length > 0 ? (
+              <div className="text-xs text-[#5A6475]">
+                <strong>Cutting Order:</strong>{" "}
+                {groupedCuts
+                  .map((g) => {
+                    const pos = formatFromMm(job.trim_mm + g.pos, job.unit);
+                    const label = `${g.dir === "V" ? "V" : "H"} @ ${pos}${job.unit}`;
+                    return g.count > 1 ? `${label} (Repeat ×${g.count})` : label;
+                  })
+                  .join(" → ")}
+              </div>
+            ) : null}
+
+            <div className="hidden print:block">
               <div className="text-xs font-bold uppercase text-[#5A6475]">
                 Cutting Order
               </div>
