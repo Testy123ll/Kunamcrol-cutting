@@ -99,16 +99,13 @@ export function BoardDiagramSvg({
     [cuts, trim, bounds.w, renderedWidthPx]
   );
 
-  const maxVLane = badges.reduce((m, b) => (b.dir === "V" ? Math.max(m, b.lane) : m), 0);
-  const maxHLane = badges.reduce((m, b) => (b.dir === "H" ? Math.max(m, b.lane) : m), 0);
-
-  // Convert pixel margin sizes into SVG coordinate units so badges stay crisp & readable
+  // Convert pixel margin sizes into SVG coordinate units so 1 tidy row of badges stays crisp
   const mmPerPx = bounds.w / Math.max(renderedWidthPx, 1);
-  const laneStepMm = 26 * mmPerPx;
   const badgeR = 10 * mmPerPx;
-  const topMargin = (34 * mmPerPx) + maxVLane * laneStepMm;
-  const leftMargin = (38 * mmPerPx) + maxHLane * laneStepMm;
-  const rightMargin = 18 * mmPerPx;
+  const topMargin = 32 * mmPerPx;
+  const leftMargin = 36 * mmPerPx;
+  const rightMargin = 16 * mmPerPx;
+  const bottomMargin = 16 * mmPerPx;
 
   const pieceCodes = useMemo(
     () => pieces.map((p) => p.pieceCode || pieceIndexToLetter(p.row)),
@@ -119,26 +116,10 @@ export function BoardDiagramSvg({
     [pieces, unit]
   );
 
-  const { items: pieceRenderInfo, smallPins } = useMemo(
-    () =>
-      classifyPieceLabels(
-        pieces,
-        pieceCodes,
-        pieceDimLabels,
-        bounds.w,
-        bounds.h,
-        bounds,
-        trim,
-        renderedWidthPx
-      ),
-    [pieces, pieceCodes, pieceDimLabels, bounds, trim, renderedWidthPx]
+  const { items: pieceRenderInfo, smallPieceIndices } = useMemo(
+    () => classifyPieceLabels(pieces, pieceCodes, pieceDimLabels, bounds.w, renderedWidthPx),
+    [pieces, pieceCodes, pieceDimLabels, bounds.w, renderedWidthPx]
   );
-
-  const maxPinY = smallPins.reduce((m, p) => Math.max(m, p.pinY), bounds.y + bounds.h);
-  const bottomMargin =
-    smallPins.length > 0
-      ? Math.max(24 * mmPerPx, maxPinY - (bounds.y + bounds.h) + 18 * mmPerPx)
-      : 20 * mmPerPx;
 
   const vbX = bounds.x - leftMargin;
   const vbY = bounds.y - topMargin;
@@ -183,7 +164,7 @@ export function BoardDiagramSvg({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "touch") return; // native touch pan + pinch
+    if (e.pointerType === "touch") return;
     const el = scrollRef.current;
     if (!el) return;
     dragRef.current = {
@@ -215,16 +196,17 @@ export function BoardDiagramSvg({
       string,
       { codes: string[]; name: string; sizeText: string; count: number; row: number }
     >();
-    smallPins.forEach((sp) => {
-      const p = sp.piece;
+    smallPieceIndices.forEach((idx) => {
+      const p = pieces[idx];
+      const code = pieceCodes[idx];
       const key = `${p.row}:${p.w}x${p.h}`;
       const existing = map.get(key);
       if (existing) {
-        existing.codes.push(sp.code);
+        existing.codes.push(code);
         existing.count += 1;
       } else {
         map.set(key, {
-          codes: [sp.code],
+          codes: [code],
           name: pieceLabels?.[p.row]?.trim() || `Piece ${pieceIndexToLetter(p.row)}`,
           sizeText: `${formatFromMm(p.w, unit)} × ${formatFromMm(p.h, unit)} ${unit}`,
           count: 1,
@@ -233,7 +215,7 @@ export function BoardDiagramSvg({
       }
     });
     return Array.from(map.values());
-  }, [smallPins, pieceLabels, unit]);
+  }, [smallPieceIndices, pieces, pieceCodes, pieceLabels, unit]);
 
   return (
     <div className="w-full space-y-3">
@@ -385,7 +367,6 @@ export function BoardDiagramSvg({
                   />
                   {(() => {
                     const offLbl = `Offcut ${formatFromMm(mainOffcut.w, unit)} × ${formatFromMm(mainOffcut.h, unit)}`;
-                    // Compute visible intersection with bounds so label sits inside visible hatched area
                     const visX1 = Math.max(trim + mainOffcut.x, bounds.x);
                     const visY1 = Math.max(trim + mainOffcut.y, bounds.y);
                     const visX2 = Math.min(trim + mainOffcut.x + mainOffcut.w, bounds.x + bounds.w);
@@ -410,7 +391,7 @@ export function BoardDiagramSvg({
                 </g>
               ) : null}
 
-              {/* Placed Pieces */}
+              {/* Placed Pieces — ALL labels strictly INSIDE the piece rectangle */}
               {pieces.map((p, idx) => {
                 const x = trim + p.x;
                 const y = trim + p.y;
@@ -423,6 +404,11 @@ export function BoardDiagramSvg({
                 const isSelected = selectedIdx === idx;
                 const isRowHighlighted = highlightedRow !== null && highlightedRow === p.row;
                 const active = isSelected || isRowHighlighted;
+
+                const boxW = info?.rotated ? p.h : p.w;
+                const boxH = info?.rotated ? p.w : p.h;
+                const cx = x + p.w / 2;
+                const cy = y + p.h / 2;
 
                 return (
                   <g
@@ -458,25 +444,26 @@ export function BoardDiagramSvg({
                     ) : null}
 
                     {info?.mode === "full" ? (
-                      <>
+                      <g transform={info.rotated ? `rotate(-90 ${cx} ${cy})` : undefined}>
                         {(() => {
-                          const codeFs = Math.min(12 * mmPerPx, p.h * 0.28, (p.w * 0.85) / (code.length * 0.6));
-                          const dimFs = Math.min(11 * mmPerPx, p.h * 0.28, (p.w * 0.88) / (dimLbl.length * 0.58));
+                          const titleTxt = rowLabel ? `${code} · ${rowLabel.slice(0, 10)}` : code;
+                          const codeFs = Math.min(12 * mmPerPx, boxH * 0.28, (boxW * 0.86) / (titleTxt.length * 0.6));
+                          const dimFs = Math.min(11 * mmPerPx, boxH * 0.28, (boxW * 0.88) / (dimLbl.length * 0.58));
                           return (
                             <>
                               <text
-                                x={x + p.w / 2}
-                                y={y + p.h / 2 - dimFs * 0.35}
+                                x={cx}
+                                y={cy - dimFs * 0.35}
                                 fontSize={codeFs}
                                 fontWeight="700"
                                 textAnchor="middle"
                                 fill="#1e293b"
                               >
-                                {rowLabel ? `${code} · ${rowLabel.slice(0, 10)}` : code}
+                                {titleTxt}
                               </text>
                               <text
-                                x={x + p.w / 2}
-                                y={y + p.h / 2 + dimFs * 0.95}
+                                x={cx}
+                                y={cy + dimFs * 0.95}
                                 fontSize={dimFs}
                                 fontWeight="500"
                                 textAnchor="middle"
@@ -487,19 +474,20 @@ export function BoardDiagramSvg({
                             </>
                           );
                         })()}
-                      </>
-                    ) : info?.mode === "code_only" ? (
+                      </g>
+                    ) : (
                       <text
-                        x={x + p.w / 2}
-                        y={y + p.h / 2 + Math.min(10 * mmPerPx, p.h * 0.45) * 0.35}
-                        fontSize={Math.min(10 * mmPerPx, p.h * 0.55, (p.w * 0.84) / (code.length * 0.62))}
+                        x={cx}
+                        y={cy + Math.min(9 * mmPerPx, boxH * 0.45, (boxW * 0.84) / (code.length * 0.65)) * 0.35}
+                        transform={info?.rotated ? `rotate(-90 ${cx} ${cy})` : undefined}
+                        fontSize={Math.min(9 * mmPerPx, boxH * 0.52, (boxW * 0.84) / (code.length * 0.65))}
                         fontWeight="700"
                         textAnchor="middle"
                         fill="#1e293b"
                       >
                         {code}
                       </text>
-                    ) : null}
+                    )}
                   </g>
                 );
               })}
@@ -539,7 +527,7 @@ export function BoardDiagramSvg({
                 );
               })}
 
-              {/* Cut Number Badges in Margins Outside Board Edge */}
+              {/* Cut Number Badges in 1 Clean Margin Row — tick stops at board edge (never crosses pieces) */}
               {badges.map((b) => {
                 const isBadgeActive =
                   selectedCutNum !== null && b.cutNumbers.includes(selectedCutNum);
@@ -550,8 +538,7 @@ export function BoardDiagramSvg({
 
                 if (b.dir === "V") {
                   const cx = trim + b.pos;
-                  const cy = bounds.y - 16 * mmPerPx - b.lane * laneStepMm;
-                  const cutStartY = trim + b.cuts[0].region.y;
+                  const cy = bounds.y - 16 * mmPerPx;
                   return (
                     <g
                       key={b.id}
@@ -564,10 +551,9 @@ export function BoardDiagramSvg({
                         x1={cx}
                         y1={cy + pillH / 2}
                         x2={cx}
-                        y2={cutStartY}
+                        y2={bounds.y}
                         stroke={badgeFill}
                         strokeWidth={0.9 * mmPerPx}
-                        strokeDasharray={`${3 * mmPerPx} ${2 * mmPerPx}`}
                       />
                       <rect
                         x={cx - pillW / 2}
@@ -592,8 +578,7 @@ export function BoardDiagramSvg({
                 }
 
                 const cy = trim + b.pos;
-                const cx = bounds.x - 18 * mmPerPx - b.lane * laneStepMm;
-                const cutStartX = trim + b.cuts[0].region.x;
+                const cx = bounds.x - 18 * mmPerPx;
                 return (
                   <g
                     key={b.id}
@@ -605,11 +590,10 @@ export function BoardDiagramSvg({
                     <line
                       x1={cx + pillW / 2}
                       y1={cy}
-                      x2={cutStartX}
+                      x2={bounds.x}
                       y2={cy}
                       stroke={badgeFill}
                       strokeWidth={0.9 * mmPerPx}
-                      strokeDasharray={`${3 * mmPerPx} ${2 * mmPerPx}`}
                     />
                     <rect
                       x={cx - pillW / 2}
@@ -628,54 +612,6 @@ export function BoardDiagramSvg({
                       fill="#ffffff"
                     >
                       {b.label}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Small Piece Outside Pins with Leader Lines */}
-              {smallPins.map((sp) => {
-                const targetX = trim + sp.piece.x + sp.piece.w / 2;
-                const targetY = trim + sp.piece.y + sp.piece.h / 2;
-                const pinW = Math.max(20 * mmPerPx, (sp.pinLabel.length * 6.5 + 8) * mmPerPx);
-                const pinH = 16 * mmPerPx;
-                const fs = 8.5 * mmPerPx;
-                const isSelected = selectedIdx === sp.pieceIndex;
-                return (
-                  <g
-                    key={`pin-${sp.pieceIndex}`}
-                    className="cursor-pointer"
-                    onClick={() => {
-                      setSelectedIdx(isSelected ? null : sp.pieceIndex);
-                      onSelectPiece?.(sp.piece.row, sp.code);
-                    }}
-                  >
-                    <line
-                      x1={sp.pinX}
-                      y1={sp.pinY - pinH / 2}
-                      x2={targetX}
-                      y2={targetY}
-                      stroke="#0F62FE"
-                      strokeWidth={0.9 * mmPerPx}
-                    />
-                    <circle cx={targetX} cy={targetY} r={2.2 * mmPerPx} fill="#0F62FE" />
-                    <rect
-                      x={sp.pinX - pinW / 2}
-                      y={sp.pinY - pinH / 2}
-                      width={pinW}
-                      height={pinH}
-                      rx={4 * mmPerPx}
-                      fill={isSelected ? "#0F62FE" : "#1e293b"}
-                    />
-                    <text
-                      x={sp.pinX}
-                      y={sp.pinY + fs * 0.35}
-                      fontSize={fs}
-                      fontWeight="700"
-                      textAnchor="middle"
-                      fill="#ffffff"
-                    >
-                      {sp.pinLabel}
                     </text>
                   </g>
                 );
@@ -784,17 +720,17 @@ export function BoardDiagramSvg({
         </div>
       ) : null}
 
-      {/* Small Pieces Table (when any pieces have pins outside the board) */}
+      {/* Small Pieces Table (pieces showing code-only inside the board) */}
       {smallPiecesSummary.length > 0 ? (
         <div className="rounded-lg border border-[#DFE3EA] bg-white p-3">
           <div className="mb-1.5 text-xs font-bold uppercase tracking-wide text-[#5A6475]">
-            Small pieces ({smallPins.length} pinned outside board)
+            Small pieces ({smallPieceIndices.length} piece{smallPieceIndices.length === 1 ? "" : "s"} — zoom in or check sizes below)
           </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[#DFE3EA] text-left text-[#5A6475]">
-                  <th className="py-1 pr-2">Pin / Codes</th>
+                  <th className="py-1 pr-2">Codes</th>
                   <th className="py-1 pr-2">Name</th>
                   <th className="py-1 pr-2">Size</th>
                   <th className="py-1">Qty</th>

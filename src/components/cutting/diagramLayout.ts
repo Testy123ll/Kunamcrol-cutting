@@ -4,28 +4,19 @@ export interface CutBadgeItem {
   id: string;
   dir: "V" | "H";
   pos: number;
-  label: string; // e.g. "1" or "6–12"
+  label: string; // e.g. "1" or "5–8"
   cutNumbers: number[];
-  lane: number; // 0, 1, 2... for >= 28px separation
+  lane: number;
   cuts: CutLine[];
 }
 
-export interface SmallPiecePin {
-  pieceIndex: number;
-  code: string;
-  piece: PlacedPiece;
-  pinLabel: string;
-  pinX: number;
-  pinY: number;
-}
-
-export type PieceLabelMode = "full" | "code_only" | "pin_outside";
+export type PieceLabelMode = "full" | "code_only";
 
 export interface PieceRenderInfo {
   pieceIndex: number;
   code: string;
   mode: PieceLabelMode;
-  pin?: SmallPiecePin;
+  rotated: boolean;
 }
 
 /**
@@ -52,19 +43,19 @@ export function computeDiagramBounds(
     maxX = Math.max(maxX, trim + p.x + p.w);
     maxY = Math.max(maxY, trim + p.y + p.h);
   }
-  // Include board top-left edge if close, and a strip of the offcut area so it's visible
-  const x = Math.max(0, minX - Math.max(40, boardL * 0.02));
-  const y = Math.max(0, minY - Math.max(40, boardW * 0.02));
-  const rightPad = Math.min(boardL - maxX, Math.max(120, (maxX - minX) * 0.12));
-  const bottomPad = Math.min(boardW - maxY, Math.max(120, (maxY - minY) * 0.12));
+  const x = Math.max(0, minX - Math.max(30, boardL * 0.015));
+  const y = Math.max(0, minY - Math.max(30, boardW * 0.015));
+  const rightPad = Math.min(boardL - maxX, Math.max(100, (maxX - minX) * 0.1));
+  const bottomPad = Math.min(boardW - maxY, Math.max(100, (maxY - minY) * 0.1));
   const w = Math.max(100, Math.min(boardL - x, maxX - x + rightPad));
   const h = Math.max(100, Math.min(boardW - y, maxY - y + bottomPad));
   return { x, y, w, h };
 }
 
 /**
- * Merges identical-position cuts (e.g. "6–12") and staggers any badges that
- * would be closer than minPxSpacing (28px) into extra margin lanes.
+ * Groups/merges cut badges that are at the same position or closer than
+ * minPxSpacing (28px) into a single clean range badge (e.g. "5–8") on 1 tidy row,
+ * so badges never overlap and never crowd the diagram.
  */
 export function layoutCutBadges(
   cuts: CutLine[],
@@ -76,147 +67,108 @@ export function layoutCutBadges(
   const pxPerMm = renderedWidthPx / Math.max(viewBoxW, 1);
   const minMmSpacing = minPxSpacing / Math.max(pxPerMm, 0.05);
 
-  // Merge cuts with the same direction and position (within 1mm)
-  const merged: Array<{
-    dir: "V" | "H";
-    pos: number;
-    cutNumbers: number[];
-    cuts: CutLine[];
-  }> = [];
+  const clusterByDir = (dir: "V" | "H"): CutBadgeItem[] => {
+    const list = cuts
+      .map((c, idx) => ({ cut: c, cutNum: idx + 1 }))
+      .filter((item) => item.cut.dir === dir)
+      .sort((a, b) => a.cut.pos - b.cut.pos);
 
-  cuts.forEach((c, idx) => {
-    const cutNum = idx + 1;
-    const found = merged.find(
-      (m) => m.dir === c.dir && Math.abs(m.pos - c.pos) <= 1
-    );
-    if (found) {
-      found.cutNumbers.push(cutNum);
-      found.cuts.push(c);
-    } else {
-      merged.push({
-        dir: c.dir,
-        pos: c.pos,
-        cutNumbers: [cutNum],
-        cuts: [c],
-      });
-    }
-  });
+    const clusters: Array<{
+      positions: number[];
+      cutNumbers: number[];
+      cuts: CutLine[];
+    }> = [];
 
-  const assignLanes = (items: typeof merged): CutBadgeItem[] => {
-    const sorted = items.slice().sort((a, b) => a.pos - b.pos);
-    const laneLastPos: number[] = [];
-    return sorted.map((item) => {
-      const coord = trim + item.pos;
-      let lane = 0;
-      while (
-        lane < laneLastPos.length &&
-        coord - laneLastPos[lane] < minMmSpacing
-      ) {
-        lane++;
+    for (const item of list) {
+      const last = clusters[clusters.length - 1];
+      const anchorPos = last ? last.positions[0] : -Infinity;
+      if (last && item.cut.pos - anchorPos < minMmSpacing) {
+        last.positions.push(item.cut.pos);
+        last.cutNumbers.push(item.cutNum);
+        last.cuts.push(item.cut);
+      } else {
+        clusters.push({
+          positions: [item.cut.pos],
+          cutNumbers: [item.cutNum],
+          cuts: [item.cut],
+        });
       }
-      laneLastPos[lane] = coord;
-      const first = item.cutNumbers[0];
-      const last = item.cutNumbers[item.cutNumbers.length - 1];
+    }
+
+    return clusters.map((cl) => {
+      const sortedNums = cl.cutNumbers.slice().sort((a, b) => a - b);
+      const first = sortedNums[0];
+      const last = sortedNums[sortedNums.length - 1];
+      const isContiguous =
+        sortedNums.length > 1 && last - first === sortedNums.length - 1;
       const label =
-        item.cutNumbers.length > 1 ? `${first}–${last}` : String(first);
+        sortedNums.length === 1
+          ? String(first)
+          : isContiguous
+            ? `${first}–${last}`
+            : sortedNums.length <= 2
+              ? sortedNums.join(",")
+              : `${first}–${last}`;
+      const avgPos =
+        cl.positions.reduce((s, p) => s + p, 0) / cl.positions.length;
       return {
-        id: `${item.dir}-${item.pos}-${first}`,
-        dir: item.dir,
-        pos: item.pos,
+        id: `${dir}-${Math.round(avgPos)}-${first}`,
+        dir,
+        pos: avgPos + trim * 0, // pos in board coords; trim added at render
         label,
-        cutNumbers: item.cutNumbers,
-        lane,
-        cuts: item.cuts,
+        cutNumbers: sortedNums,
+        lane: 0,
+        cuts: cl.cuts,
       };
     });
   };
 
-  const vBadges = assignLanes(merged.filter((m) => m.dir === "V"));
-  const hBadges = assignLanes(merged.filter((m) => m.dir === "H"));
-  return [...vBadges, ...hBadges];
+  return [...clusterByDir("V"), ...clusterByDir("H")];
 }
 
 /**
- * Classifies every piece as:
- * - "full": dimensions + code fit inside piece without overflow
- * - "code_only": only letter+number (e.g. A1) fits inside piece
- * - "pin_outside": even code does not fit; assigns a non-overlapping pin outside the board
+ * Classifies every piece so its label stays INSIDE its rectangle on the board:
+ * - "full": code + dimensions fit inside piece (auto-rotated 90° if tall/narrow)
+ * - "code_only": only letter+number (e.g. A1) fits inside piece; full dimensions go in Small pieces table
  */
 export function classifyPieceLabels(
   pieces: PlacedPiece[],
   codes: string[],
   dimLabels: string[],
   viewBoxW: number,
-  viewBoxH: number,
-  bounds: { x: number; y: number; w: number; h: number },
-  trim: number,
   renderedWidthPx: number
 ): {
   items: PieceRenderInfo[];
-  smallPins: SmallPiecePin[];
+  smallPieceIndices: number[];
 } {
   const pxPerMm = renderedWidthPx / Math.max(viewBoxW, 1);
-  const smallPins: SmallPiecePin[] = [];
-  const items: PieceRenderInfo[] = [];
+  const smallPieceIndices: number[] = [];
 
-  // Place pins along the bottom margin (below bounds.y + bounds.h) with >= 28px spacing
-  const minPinGapMm = 30 / Math.max(pxPerMm, 0.05);
-  const pinRowHeightMm = 28 / Math.max(pxPerMm, 0.05);
-  const pinLaneLastX: number[] = [];
-
-  pieces.forEach((p, idx) => {
+  const items: PieceRenderInfo[] = pieces.map((p, idx) => {
     const code = codes[idx] ?? `P${idx + 1}`;
     const dimLbl = dimLabels[idx] ?? `${p.w}×${p.h}`;
     const pxW = p.w * pxPerMm;
     const pxH = p.h * pxPerMm;
 
-    // Check if full label (code + dimensions) fits comfortably inside the piece
-    const neededFullW = Math.max(dimLbl.length * 6.5, code.length * 7.5) + 8;
-    const neededFullH = 28;
+    // Try horizontal orientation first
+    const neededFullW = Math.max(dimLbl.length * 6.2, code.length * 7) + 6;
+    const neededFullH = 26;
     if (pxW >= neededFullW && pxH >= neededFullH) {
-      items.push({ pieceIndex: idx, code, mode: "full" });
-      return;
+      return { pieceIndex: idx, code, mode: "full", rotated: false };
     }
 
-    // Check if code-only fits comfortably inside the piece
-    const neededCodeW = code.length * 7 + 6;
-    const neededCodeH = 14;
-    if (pxW >= neededCodeW && pxH >= neededCodeH) {
-      items.push({ pieceIndex: idx, code, mode: "code_only" });
-      return;
+    // Try rotated 90 degrees for tall narrow pieces
+    if (pxH >= neededFullW && pxW >= neededFullH) {
+      return { pieceIndex: idx, code, mode: "full", rotated: true };
     }
 
-    // Too small: put a pin outside the bottom edge of the visible area
-    const targetX = trim + p.x + p.w / 2;
-    let lane = 0;
-    while (
-      lane < pinLaneLastX.length &&
-      targetX - pinLaneLastX[lane] < minPinGapMm
-    ) {
-      lane++;
-    }
-    const pinX = Math.max(
-      bounds.x + 12 / Math.max(pxPerMm, 0.05),
-      Math.min(bounds.x + viewBoxW - 12 / Math.max(pxPerMm, 0.05), targetX)
-    );
-    pinLaneLastX[lane] = pinX;
-    const pinY = bounds.y + bounds.h + pinRowHeightMm * (0.75 + lane);
-
-    const pin: SmallPiecePin = {
-      pieceIndex: idx,
-      code,
-      piece: p,
-      pinLabel: code,
-      pinX,
-      pinY,
-    };
-    smallPins.push(pin);
-    items.push({ pieceIndex: idx, code, mode: "pin_outside", pin });
+    // Otherwise show only code (A1) inside the piece, and list full dimensions in Small pieces table
+    smallPieceIndices.push(idx);
+    const rotated = pxH > pxW * 1.25;
+    return { pieceIndex: idx, code, mode: "code_only", rotated };
   });
 
-  // Sort smallPins by x so leader lines stay tidy
-  void viewBoxH;
-  return { items, smallPins };
+  return { items, smallPieceIndices };
 }
 
 /**

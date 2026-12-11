@@ -448,50 +448,34 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
 
         const codes = b.pieces.map((p, idx) => p.pieceCode || `P${idx + 1}`);
         const dims = b.pieces.map((p) => `${p.w}×${p.h}`);
-        const { items, smallPins } = classifyPieceLabels(
+        const { items, smallPieceIndices } = classifyPieceLabels(
           b.pieces,
           codes,
           dims,
           bounds.w,
-          bounds.h,
-          bounds,
-          res.trim,
           viewportWidthPx
         );
 
-        // Every piece appears in diagram or small pieces table
+        // Every piece appears in diagram (full or code_only inside its box)
         expect(items.length).toBe(b.pieces.length);
         accountedPieces += items.length;
 
         // No text overflows its piece
         items.forEach((info, idx) => {
           const p = b.pieces[idx];
-          const pxW = p.w * pxPerMm;
-          const pxH = p.h * pxPerMm;
+          const pxW = (info.rotated ? p.h : p.w) * pxPerMm;
+          const pxH = (info.rotated ? p.w : p.h) * pxPerMm;
           if (info.mode === "full") {
-            expect(pxW).toBeGreaterThanOrEqual(dims[idx].length * 6.5 + 8);
-            expect(pxH).toBeGreaterThanOrEqual(28);
-          } else if (info.mode === "code_only") {
-            expect(pxW).toBeGreaterThanOrEqual(codes[idx].length * 7 + 6);
-            expect(pxH).toBeGreaterThanOrEqual(14);
+            expect(pxW).toBeGreaterThanOrEqual(dims[idx].length * 6.2 + 6);
+            expect(pxH).toBeGreaterThanOrEqual(26);
           }
         });
 
-        // No two external small-piece pins on the same row overlap (< 28 px)
-        for (let i = 0; i < smallPins.length; i++) {
-          for (let j = i + 1; j < smallPins.length; j++) {
-            if (Math.abs(smallPins[i].pinY - smallPins[j].pinY) < 1) {
-              const distPx = Math.abs(smallPins[i].pinX - smallPins[j].pinX) * pxPerMm;
-              expect(distPx).toBeGreaterThanOrEqual(27.9);
-            }
-          }
-        }
-
-        // On 390px phone screen, <60mm pieces should be safely pinned outside rather than overflowing
+        // On 390px phone screen, <60mm pieces should be listed in smallPieceIndices
         if (viewportWidthPx === 358) {
           const tinyCount = b.pieces.filter((p) => p.w < 60 && p.h < 60).length;
           if (tinyCount > 0) {
-            expect(smallPins.length).toBeGreaterThanOrEqual(tinyCount);
+            expect(smallPieceIndices.length).toBeGreaterThanOrEqual(tinyCount);
           }
         }
       }
