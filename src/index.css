@@ -49,13 +49,29 @@
   }
   .page-break-after {
     page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .print-svg-container {
     overflow: visible !important;
     max-height: none !important;
+    border: none !important;
+    background: #ffffff !important;
   }
   .print-svg-element {
     width: 100% !important;
     min-width: 0 !important;
+    max-width: 100% !important;
+    max-height: 175mm !important;
+    height: auto !important;
+    margin: 0 auto !important;
+  }
+  .print-paper-80mm .print-svg-element,
+  .print-paper-58mm .print-svg-element {
+    max-height: 110mm !important;
+  }
+  .print-cut-list {
+    max-height: none !important;
+    overflow: visible !important;
   }
 }

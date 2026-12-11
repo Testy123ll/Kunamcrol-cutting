@@ -125,10 +125,8 @@ export function BoardDiagramSvg({
   );
 
   const baseRenderW = Math.max(containerWidth, 320);
-  // In Readable sizes mode, if bounds.w is wider than baseRenderW, allow horizontal scroll at 1:1 visual px
-  // or fit cleanly when Fit is active
   const naturalW = trueScale ? baseRenderW : Math.max(baseRenderW, Math.round(bounds.w));
-  const renderedWidthPx = fitMode ? naturalW : Math.round(naturalW * (zoomPct / 100));
+  const renderedWidthPx = fitMode ? baseRenderW : Math.round(naturalW * (zoomPct / 100));
 
   const badges = useMemo(
     () =>
@@ -372,8 +370,8 @@ export function BoardDiagramSvg({
         </div>
       </div>
 
-      {/* Main Diagram + Numbered Cut List side by side on desktop, stacked on phone */}
-      <div className="grid gap-3 lg:grid-cols-12">
+      {/* Main Diagram + Numbered Cut List side by side on desktop, stacked on phone & print */}
+      <div className="grid gap-3 lg:grid-cols-12 print:block">
         <div className="lg:col-span-8">
           <div
             ref={scrollRef}
@@ -390,11 +388,12 @@ export function BoardDiagramSvg({
           >
             <svg
               viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
-              style={{
-                width: `${renderedWidthPx}px`,
-                minWidth: `${renderedWidthPx}px`,
-                height: "auto",
-              }}
+              preserveAspectRatio="xMidYMid meet"
+              style={
+                fitMode
+                  ? { width: "100%", height: "auto" }
+                  : { width: `${renderedWidthPx}px`, minWidth: `${renderedWidthPx}px`, height: "auto" }
+              }
               className="print-svg-element block select-none"
               role="img"
               aria-label={`Cutting diagram for board ${boardIndex}`}
@@ -723,8 +722,8 @@ export function BoardDiagramSvg({
         </div>
 
         {/* Numbered Cut List Beside the Diagram */}
-        <div className="lg:col-span-4">
-          <div className="max-h-[75vh] overflow-y-auto rounded-lg border border-[#DFE3EA] bg-white p-3">
+        <div className="lg:col-span-4 print:hidden">
+          <div className="print-cut-list max-h-[75vh] overflow-y-auto rounded-lg border border-[#DFE3EA] bg-white p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wide text-[#5A6475]">
                 Cut List ({cuts.length} cuts)
