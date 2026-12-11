@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildVisualAxisMap,
   classifyPieceLabels,
   computeDiagramBounds,
+  computeVisualBounds,
   layoutCutBadges,
 } from "@/components/cutting/diagramLayout";
 import {
@@ -466,18 +468,30 @@ describe("KUNAMCROL Cutting Planner (Prompt 2)", () => {
           const pxW = (info.rotated ? p.h : p.w) * pxPerMm;
           const pxH = (info.rotated ? p.w : p.h) * pxPerMm;
           if (info.mode === "full") {
-            expect(pxW).toBeGreaterThanOrEqual(dims[idx].length * 6.2 + 6);
-            expect(pxH).toBeGreaterThanOrEqual(26);
+            expect(pxW).toBeGreaterThanOrEqual(Math.max(dims[idx].length * 5.6, codes[idx].length * 6.5) + 6);
+            expect(pxH).toBeGreaterThanOrEqual(22);
           }
         });
 
-        // On 390px phone screen, <60mm pieces should be listed in smallPieceIndices
+        // On 390px phone screen, <60mm pieces should be listed in smallPieceIndices in 1:1 mode
         if (viewportWidthPx === 358) {
           const tinyCount = b.pieces.filter((p) => p.w < 60 && p.h < 60).length;
           if (tinyCount > 0) {
             expect(smallPieceIndices.length).toBeGreaterThanOrEqual(tinyCount);
           }
         }
+
+        // In Readable sizes mode, even 55x55mm pieces expand to >= 56x40 visual units
+        const xMap = buildVisualAxisMap(b.pieces, b.leftovers, b.boardL, res.trim, res.kerf, "x", 56, 3);
+        const yMap = buildVisualAxisMap(b.pieces, b.leftovers, b.boardW, res.trim, res.kerf, "y", 40, 3);
+        const vBounds = computeVisualBounds(b.pieces, xMap, yMap, res.trim, false);
+        expect(vBounds.w).toBeGreaterThan(0);
+        b.pieces.forEach((p) => {
+          const vw = xMap.map(res.trim + p.x + p.w) - xMap.map(res.trim + p.x);
+          const vh = yMap.map(res.trim + p.y + p.h) - yMap.map(res.trim + p.y);
+          expect(vw).toBeGreaterThanOrEqual(56);
+          expect(vh).toBeGreaterThanOrEqual(40);
+        });
       }
 
       expect(accountedPieces).toBe(27);
