@@ -81,8 +81,10 @@ export function layoutCutBadges(
 
     for (const item of list) {
       const last = clusters[clusters.length - 1];
-      const anchorPos = last ? last.positions[0] : -Infinity;
-      if (last && item.cut.pos - anchorPos < minMmSpacing) {
+      const lastAnchor = last
+        ? last.positions.reduce((s, p) => s + p, 0) / last.positions.length
+        : -Infinity;
+      if (last && item.cut.pos - lastAnchor < minMmSpacing) {
         last.positions.push(item.cut.pos);
         last.cutNumbers.push(item.cutNum);
         last.cuts.push(item.cut);
@@ -95,7 +97,26 @@ export function layoutCutBadges(
       }
     }
 
-    return clusters.map((cl) => {
+    // Ensure no two adjacent cluster centers are closer than minMmSpacing
+    const mergedClusters: typeof clusters = [];
+    for (const cl of clusters) {
+      const prev = mergedClusters[mergedClusters.length - 1];
+      if (prev) {
+        const prevCenter =
+          prev.positions.reduce((s, p) => s + p, 0) / prev.positions.length;
+        const curCenter =
+          cl.positions.reduce((s, p) => s + p, 0) / cl.positions.length;
+        if (curCenter - prevCenter < minMmSpacing) {
+          prev.positions.push(...cl.positions);
+          prev.cutNumbers.push(...cl.cutNumbers);
+          prev.cuts.push(...cl.cuts);
+          continue;
+        }
+      }
+      mergedClusters.push(cl);
+    }
+
+    return mergedClusters.map((cl) => {
       const sortedNums = cl.cutNumbers.slice().sort((a, b) => a - b);
       const first = sortedNums[0];
       const last = sortedNums[sortedNums.length - 1];
