@@ -186,9 +186,9 @@ export function BoardDiagramSvg({
     if (dragRef.current) dragRef.current.active = false;
   };
 
-  // True saw cut width only when zoomed >= 200%; thin crisp line otherwise
+  // True saw cut width only when zoomed >= 200%; crisp visible line otherwise
   const showTrueKerf = !fitMode && zoomPct >= 200;
-  const thinCutStroke = Math.max(1.2 * mmPerPx, bounds.w / 700);
+  const thinCutStroke = Math.max(1.6 * mmPerPx, bounds.w / 600);
 
   // Small pieces table rows grouped by piece row + size
   const smallPiecesSummary = useMemo(() => {
@@ -507,7 +507,7 @@ export function BoardDiagramSvg({
                     y2={trim + c.region.y + c.region.h}
                     stroke={color}
                     strokeWidth={isCutActive ? strokeW * 2 : strokeW}
-                    opacity={isCutActive ? 1 : 0.85}
+                    opacity={isCutActive ? 1 : 0.92}
                     className="cursor-pointer"
                     onClick={() => setSelectedCutNum(isCutActive ? null : cutNum)}
                   />
@@ -520,7 +520,7 @@ export function BoardDiagramSvg({
                     y2={trim + c.pos + (showTrueKerf ? kerf / 2 : 0)}
                     stroke={color}
                     strokeWidth={isCutActive ? strokeW * 2 : strokeW}
-                    opacity={isCutActive ? 1 : 0.85}
+                    opacity={isCutActive ? 1 : 0.92}
                     className="cursor-pointer"
                     onClick={() => setSelectedCutNum(isCutActive ? null : cutNum)}
                   />
