@@ -221,7 +221,8 @@ export function JobDetailPage() {
               <StatusBadge label={badge.label} tone={badge.tone} />
             </div>
             <div className="text-xs text-[#5A6475]">
-              {job.customer_name} • {job.customer_phone}
+              {job.customer_name}
+              {job.customer_phone ? ` • ${job.customer_phone}` : ""}
             </div>
           </div>
         </div>

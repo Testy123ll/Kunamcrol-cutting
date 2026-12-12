@@ -60,7 +60,8 @@ export function ReceiptDocument({
         </div>
         <div>Date: {formatLagosDateTime(job.created_at)}</div>
         <div>
-          Customer: {job.customer_name} ({job.customer_phone})
+          Customer: {job.customer_name}
+          {job.customer_phone ? ` (${job.customer_phone})` : ""}
         </div>
         <div>
           Board: {job.board_name} — {job.board_colour}

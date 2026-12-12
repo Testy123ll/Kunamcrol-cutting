@@ -367,8 +367,12 @@ export function NewJobPage() {
   const handleQuickCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (quickName.trim().length < 2 || quickPhone.trim().length < 7) {
-      setError("Customer name and phone number are required.");
+    if (quickName.trim().length < 2) {
+      setError("Customer name is required.");
+      return;
+    }
+    if (quickPhone.trim().length > 0 && quickPhone.trim().length < 7) {
+      setError("Enter a valid phone number or leave it blank.");
       return;
     }
     const { data, error: insErr } = await supabase
@@ -814,7 +818,7 @@ export function NewJobPage() {
             {showQuickCust ? (
               <form onSubmit={(e) => void handleQuickCustomer(e)} className="space-y-2 rounded-lg bg-[#F7F8FA] p-3">
                 <Input label="Name *" value={quickName} onChange={(e) => setQuickName(e.target.value)} />
-                <Input label="Phone *" value={quickPhone} onChange={(e) => setQuickPhone(e.target.value)} />
+                <Input label="Phone (optional)" value={quickPhone} onChange={(e) => setQuickPhone(e.target.value)} />
                 <Button type="submit" size="sm" className="w-full">
                   Save Customer
                 </Button>

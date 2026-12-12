@@ -40,8 +40,12 @@ export function CustomersPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    if (fullName.trim().length < 2 || phone.trim().length < 7) {
-      setFeedback("Customer name and phone number are required.");
+    if (fullName.trim().length < 2) {
+      setFeedback("Customer name is required.");
+      return;
+    }
+    if (phone.trim().length > 0 && phone.trim().length < 7) {
+      setFeedback("Enter a valid phone number or leave it blank.");
       return;
     }
     setSaving(true);
@@ -75,7 +79,7 @@ export function CustomersPage() {
       <div>
         <h1 className="text-xl font-bold text-[#151922]">Customers</h1>
         <p className="text-sm text-[#5A6475]">
-          Customer name and phone number are required for every cutting job.
+          Customer name is required for every cutting job; phone number is optional.
         </p>
       </div>
 
@@ -89,7 +93,7 @@ export function CustomersPage() {
             required
           />
           <Input
-            label="Phone Number *"
+            label="Phone Number (optional)"
             placeholder="e.g. 0803 555 0142"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}

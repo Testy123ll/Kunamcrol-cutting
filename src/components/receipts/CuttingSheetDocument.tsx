@@ -99,9 +99,13 @@ export function CuttingSheetDocument({
             {formatFromMm(job.board_width_mm, job.unit)} {job.unit})
           </div>
           <div className="mt-1 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 font-sans text-xs">
-            <span className="font-bold">Customer:</span> {job.customer_name} &nbsp;•&nbsp;{" "}
-            <span className="font-bold">Phone:</span>{" "}
-            <span className="font-mono-tabular font-semibold">{job.customer_phone}</span>
+            <span className="font-bold">Customer:</span> {job.customer_name}
+            {job.customer_phone ? (
+              <>
+                {" "}&nbsp;•&nbsp; <span className="font-bold">Phone:</span>{" "}
+                <span className="font-mono-tabular font-semibold">{job.customer_phone}</span>
+              </>
+            ) : null}
           </div>
           <div>
             Board: {job.board_name} — {job.board_colour}
