@@ -135,6 +135,17 @@ export function ReceiptDocument({
             </span>
           </div>
         ) : null}
+        {(job.extra_charge_kobo ?? 0) > 0 ? (
+          <div className="flex justify-between gap-2">
+            <span>
+              Extra Charge
+              {job.extra_charge_note ? ` (${job.extra_charge_note})` : ""}
+            </span>
+            <span className="font-semibold">
+              {formatNairaFromKobo(job.extra_charge_kobo ?? 0)}
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <div className="mt-3 space-y-1 font-mono-tabular text-xs">

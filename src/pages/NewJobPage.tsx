@@ -145,6 +145,8 @@ export function NewJobPage() {
       return "0";
     }
   });
+  const [extraChargeNaira, setExtraChargeNaira] = useState("0");
+  const [extraChargeNote, setExtraChargeNote] = useState("");
   const [availableOffcuts, setAvailableOffcuts] = useState<SavedOffcutRecord[]>([]);
   const [highlightedRow, setHighlightedRow] = useState<number | null>(null);
   const [undoStack, setUndoStack] = useState<PieceRowForm[][]>([]);
@@ -216,6 +218,12 @@ export function NewJobPage() {
         if (job.boards_supplied !== null) setBoardsSupplied(String(job.boards_supplied));
         if (job.price_per_board_kobo != null) {
           setPricePerBoardNaira(String(Math.round(job.price_per_board_kobo / 100)));
+        }
+        if (job.extra_charge_kobo != null) {
+          setExtraChargeNaira(String(Math.round(job.extra_charge_kobo / 100)));
+        }
+        if (job.extra_charge_note) {
+          setExtraChargeNote(job.extra_charge_note);
         }
         if (job.pieces.length > 0) {
           setRows(
@@ -479,11 +487,12 @@ export function NewJobPage() {
     try {
       const boardsCount = planResult?.ok ? planResult.boardsNeeded : 0;
       const perBoardKobo = nairaToKobo(Number(pricePerBoardNaira || "0"));
-      return calculateBoardPricingTotals(boardsCount, perBoardKobo);
+      const extraKobo = nairaToKobo(Number(extraChargeNaira || "0"));
+      return calculateBoardPricingTotals(boardsCount, perBoardKobo, 0, extraKobo);
     } catch {
-      return { boardsTotalKobo: 0, totalKobo: 0 };
+      return { boardsTotalKobo: 0, extraChargeKobo: 0, totalKobo: 0 };
     }
-  }, [planResult, pricePerBoardNaira]);
+  }, [planResult, pricePerBoardNaira, extraChargeNaira]);
 
   const handleSaveQuote = async () => {
     setError(null);
@@ -500,7 +509,13 @@ export function NewJobPage() {
       setError("Enter a valid whole Naira price per board.");
       return;
     }
+    const extraNum = extraChargeNaira.trim() === "" ? 0 : Number(extraChargeNaira);
+    if (!Number.isFinite(extraNum) || extraNum < 0) {
+      setError("Extra charge must be zero or a positive whole Naira amount.");
+      return;
+    }
     const pricePerBoardKobo = nairaToKobo(perBoardNum);
+    const extraChargeKobo = nairaToKobo(extraNum);
 
     const res = await runPlannerAsync();
     if (!res.ok) {
@@ -588,6 +603,8 @@ export function NewJobPage() {
       minBoardsByArea: res.minBoardsByArea,
       pricingMode: "per_board",
       pricePerBoardKobo,
+      extraChargeKobo,
+      extraChargeNote: extraChargeNote.trim(),
       boardsTotalKobo: res.boardsNeeded * pricePerBoardKobo,
     };
 
@@ -621,7 +638,15 @@ export function NewJobPage() {
       let { data: updData, error: updErr } = await supabase.rpc("update_cutting_job", {
         ...baseUpdateArgs,
         p_price_per_board_kobo: pricePerBoardKobo,
+        p_extra_charge_kobo: extraChargeKobo,
+        p_extra_charge_note: extraChargeNote.trim(),
       });
+      if (updErr && updErr.code === "PGRST202") {
+        ({ data: updData, error: updErr } = await supabase.rpc("update_cutting_job", {
+          ...baseUpdateArgs,
+          p_price_per_board_kobo: pricePerBoardKobo,
+        }));
+      }
       if (updErr && updErr.code === "PGRST202") {
         ({ data: updData, error: updErr } = await supabase.rpc("update_cutting_job", baseUpdateArgs));
       }
@@ -662,7 +687,15 @@ export function NewJobPage() {
     let { data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
       ...baseCreateArgs,
       p_price_per_board_kobo: pricePerBoardKobo,
+      p_extra_charge_kobo: extraChargeKobo,
+      p_extra_charge_note: extraChargeNote.trim(),
     });
+    if (rpcErr && rpcErr.code === "PGRST202") {
+      ({ data, error: rpcErr } = await supabase.rpc("create_cutting_job", {
+        ...baseCreateArgs,
+        p_price_per_board_kobo: pricePerBoardKobo,
+      }));
+    }
     if (rpcErr && rpcErr.code === "PGRST202") {
       ({ data, error: rpcErr } = await supabase.rpc("create_cutting_job", baseCreateArgs));
     }
@@ -886,6 +919,22 @@ export function NewJobPage() {
                   onChange={(e) => setBoardNote(e.target.value)}
                 />
               )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                label="Extra Charges (₦) (optional)"
+                type="number"
+                min="0"
+                value={extraChargeNaira}
+                onChange={(e) => setExtraChargeNaira(e.target.value)}
+              />
+              <Input
+                label="Extra Charge Reason (optional)"
+                placeholder="e.g. Delivery, rush fee, tape"
+                value={extraChargeNote}
+                onChange={(e) => setExtraChargeNote(e.target.value)}
+              />
             </div>
 
             {/* Multiple Stock Board Sizes */}
@@ -1165,8 +1214,8 @@ export function NewJobPage() {
               <span>Tip: Press Enter or Tab on Qty on the last row to add a new row.</span>
               <span className="font-mono-tabular text-sm font-bold text-[#0F62FE]">
                 {planResult?.ok
-                  ? `${planResult.boardsNeeded} × ${formatNairaFromKobo(nairaToKobo(Number(pricePerBoardNaira || "0")))} = ${formatNairaFromKobo(totals.totalKobo)}`
-                  : `${formatNairaFromKobo(nairaToKobo(Number(pricePerBoardNaira || "0")))} / board`}
+                  ? `${planResult.boardsNeeded} × ${formatNairaFromKobo(nairaToKobo(Number(pricePerBoardNaira || "0")))}${totals.extraChargeKobo > 0 ? ` + ${formatNairaFromKobo(totals.extraChargeKobo)}` : ""} = ${formatNairaFromKobo(totals.totalKobo)}`
+                  : `${formatNairaFromKobo(nairaToKobo(Number(pricePerBoardNaira || "0")))} / board${nairaToKobo(Number(extraChargeNaira || "0")) > 0 ? ` + ${formatNairaFromKobo(nairaToKobo(Number(extraChargeNaira || "0")))} extra` : ""}`}
               </span>
             </div>
 

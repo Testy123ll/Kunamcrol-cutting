@@ -114,9 +114,10 @@ describe("KUNAMCROL Money, Reversal & Permission Rules (Prompt 3)", () => {
     expect(ref).toBe("OFF-A1B2C3");
   });
 
-  it("computes per-board job totals accurately", () => {
-    const totals = calculateBoardPricingTotals(3, 500000, 15000);
+  it("computes per-board job totals accurately including extra charges", () => {
+    const totals = calculateBoardPricingTotals(3, 500000, 15000, 200000);
     expect(totals.boardsTotalKobo).toBe(1500000);
-    expect(totals.totalKobo).toBe(1515000);
+    expect(totals.extraChargeKobo).toBe(200000);
+    expect(totals.totalKobo).toBe(1715000);
   });
 });
