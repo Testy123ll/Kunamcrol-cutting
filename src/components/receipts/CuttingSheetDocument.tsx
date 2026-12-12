@@ -98,8 +98,10 @@ export function CuttingSheetDocument({
             {job.boards_needed} ({formatFromMm(job.board_length_mm, job.unit)} ×{" "}
             {formatFromMm(job.board_width_mm, job.unit)} {job.unit})
           </div>
-          <div>
-            Customer: {job.customer_name} ({job.customer_phone})
+          <div className="mt-1 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 font-sans text-xs">
+            <span className="font-bold">Customer:</span> {job.customer_name} &nbsp;•&nbsp;{" "}
+            <span className="font-bold">Phone:</span>{" "}
+            <span className="font-mono-tabular font-semibold">{job.customer_phone}</span>
           </div>
           <div>
             Board: {job.board_name} — {job.board_colour}
@@ -125,28 +127,29 @@ export function CuttingSheetDocument({
       </div>
 
       <div>
-        <div className="mb-1 text-xs font-bold uppercase text-[#5A6475]">Pieces List</div>
+        <div className="mb-1 text-xs font-bold uppercase text-[#5A6475]">
+          All Dimensions Being Cut ({job.total_pieces} piece{job.total_pieces === 1 ? "" : "s"})
+        </div>
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr className="border-b border-[#DFE3EA] text-left text-[#5A6475]">
-              <th className="py-1">Code</th>
-              <th className="py-1">Size ({job.unit})</th>
-              <th className="py-1">Qty</th>
+              <th className="py-1 pr-2">Code</th>
+              <th className="py-1 pr-2">Name</th>
+              <th className="py-1 pr-2">Size ({job.unit})</th>
+              <th className="py-1 pr-2">Qty</th>
               <th className="py-1">Edge Tape</th>
             </tr>
           </thead>
           <tbody>
             {job.pieces.map((p) => (
               <tr key={p.id} className="border-b border-[#F1F5F9]">
-                <td className="py-1 font-bold">
-                  {p.piece_letter}
-                  {p.label ? ` (${p.label})` : ""}
-                </td>
-                <td className="py-1 font-mono-tabular">
+                <td className="py-1 pr-2 font-bold">{p.piece_letter}</td>
+                <td className="py-1 pr-2">{p.label || "—"}</td>
+                <td className="py-1 pr-2 font-mono-tabular font-semibold">
                   {formatFromMm(p.length_mm, job.unit)} ×{" "}
-                  {formatFromMm(p.width_mm, job.unit)}
+                  {formatFromMm(p.width_mm, job.unit)} {job.unit}
                 </td>
-                <td className="py-1 font-mono-tabular font-semibold">{p.quantity}</td>
+                <td className="py-1 pr-2 font-mono-tabular font-semibold">{p.quantity}</td>
                 <td className="py-1 text-[#5A6475]">{formatTapeSides(p)}</td>
               </tr>
             ))}

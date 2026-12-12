@@ -9,7 +9,6 @@ import {
   Plus,
   Printer,
   RotateCcw,
-  Tag,
   Trash2,
   Undo2,
   UserPlus,
@@ -151,7 +150,6 @@ export function NewJobPage() {
   const [highlightedRow, setHighlightedRow] = useState<number | null>(null);
   const [undoStack, setUndoStack] = useState<PieceRowForm[][]>([]);
   const [calculating, setCalculating] = useState(false);
-  const [printMode, setPrintMode] = useState<"none" | "sheets" | "labels">("none");
   const workerRef = useRef<Worker | null>(null);
   const workerReqId = useRef(0);
 
@@ -1478,23 +1476,9 @@ export function NewJobPage() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      setPrintMode("sheets");
-                      setTimeout(() => window.print(), 100);
-                    }}
+                    onClick={() => window.print()}
                   >
                     <Printer className="h-3.5 w-3.5" /> Print Cutting Sheets
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setPrintMode("labels");
-                      setTimeout(() => window.print(), 100);
-                    }}
-                  >
-                    <Tag className="h-3.5 w-3.5" /> Print Labels
                   </Button>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1520,43 +1504,6 @@ export function NewJobPage() {
                   ) : null}
                 </div>
               </Card>
-
-              {printMode === "labels" ? (
-                <Card className="space-y-2 border-[#0F62FE]/30">
-                  <div className="no-print flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#151922]">Sticker Labels Preview</span>
-                    <button
-                      type="button"
-                      onClick={() => setPrintMode("none")}
-                      className="text-xs font-semibold text-[#0F62FE] cursor-pointer"
-                    >
-                      Hide Labels
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {rows.flatMap((r, ri) =>
-                      Array.from({ length: Math.max(1, Number(r.qty) || 1) }, (_, idx) => (
-                        <div
-                          key={`${r.id}-${idx}`}
-                          className="rounded border border-dashed border-[#94A3B8] p-2 text-xs"
-                        >
-                          <div className="font-bold">
-                            {pieceIndexToLetter(ri)}
-                            {idx + 1}
-                            {r.label.trim() ? ` • ${r.label.trim()}` : ""}
-                          </div>
-                          <div className="font-mono-tabular font-semibold">
-                            {r.length} × {r.width} {unit}
-                          </div>
-                          <div className="text-[10px] text-[#5A6475]">
-                            {boardName} ({boardColour})
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </Card>
-              ) : null}
 
               {(groupIdentical
                 ? groupBoardsByLayout(planResult.boards).map((g) => ({

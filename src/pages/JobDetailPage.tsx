@@ -7,7 +7,6 @@ import { formatLagosDateTime, formatNairaFromKobo, nairaToKobo } from "@/lib/for
 import { shareOrDownloadElementPdf } from "@/lib/receiptPdf";
 import type { JobDetail, PaymentMethod } from "@/types/database";
 import { CuttingSheetDocument } from "@/components/receipts/CuttingSheetDocument";
-import { PartLabelsDocument } from "@/components/receipts/PartLabelsDocument";
 import { ReceiptDocument, type PrintPaperSize } from "@/components/receipts/ReceiptDocument";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -24,7 +23,7 @@ export function JobDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [docView, setDocView] = useState<"receipt" | "sheet" | "labels" | "all">("receipt");
+  const [docView, setDocView] = useState<"receipt" | "sheet" | "all">("receipt");
   const [paperSize, setPaperSize] = useState<PrintPaperSize>("a4");
   const [shareMsg, setShareMsg] = useState<string | null>(null);
 
@@ -193,9 +192,7 @@ export function JobDetailPage() {
     const elId =
       docView === "sheet"
         ? "kunamcrol-cutting-sheet-doc"
-        : docView === "labels"
-          ? "kunamcrol-part-labels-doc"
-          : "kunamcrol-receipt-doc";
+        : "kunamcrol-receipt-doc";
     const docNum = job.receipt_number ?? job.quote_number;
     const mode = await shareOrDownloadElementPdf(elId, `${docNum}.pdf`, `KUNAMCROL ${docNum}`);
     setShareMsg(mode === "shared" ? "PDF shared." : `Downloaded ${docNum}.pdf`);
@@ -242,7 +239,7 @@ export function JobDetailPage() {
           ) : null}
 
           <div className="flex rounded-lg border border-[#DFE3EA] bg-white p-1">
-            {(["receipt", "sheet", "labels", "all"] as const).map((v) => (
+            {(["receipt", "sheet", "all"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -255,9 +252,7 @@ export function JobDetailPage() {
                   ? "Cutting Receipt"
                   : v === "sheet"
                     ? "Cutting Sheet"
-                    : v === "labels"
-                      ? "Part Labels"
-                      : "Print All"}
+                    : "Print All"}
               </button>
             ))}
           </div>
@@ -460,10 +455,6 @@ export function JobDetailPage() {
 
       {(docView === "sheet" || docView === "all") ? (
         <CuttingSheetDocument job={job} paperSize={paperSize} />
-      ) : null}
-
-      {(docView === "labels" || docView === "all") ? (
-        <PartLabelsDocument job={job} paperSize={paperSize} />
       ) : null}
     </div>
   );
